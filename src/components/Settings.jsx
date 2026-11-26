@@ -211,7 +211,7 @@ function TargetsCard() {
 }
 
 export default function Settings({ onBack, onOpenTax, onOpenTour }) {
-  const { data, mutate, changePassword, createDecoy, exportBackup, wipeVault, lock, notify } = useBoveda();
+  const { data, mutate, changePassword, createDecoy, exportBackup, wipeVault, lock, notify, demo } = useBoveda();
   const [confirmWipe, setConfirmWipe] = useState('');
   const reducedMotion = (() => {
     try {
@@ -256,7 +256,8 @@ export default function Settings({ onBack, onOpenTax, onOpenTour }) {
         </div>
       </div>
 
-      <section className="card">
+      {/* En la cartera de ejemplo no hay bóveda que guardar, proteger ni borrar. */}
+      {!demo && <section className="card">
         <div className="card-title">
           <Icon name="shield" size={16} /> Backup
         </div>
@@ -278,9 +279,9 @@ export default function Settings({ onBack, onOpenTax, onOpenTour }) {
         <button className="btn btn-primary" onClick={doBackup} disabled={busyBackup}>
           <Icon name="share" size={18} /> {busyBackup ? 'Preparando…' : 'Hacer backup ahora'}
         </button>
-      </section>
+      </section>}
 
-      <section className="card">
+      {!demo && <section className="card">
         <div className="card-title">
           <Icon name="lock" size={16} /> Bloqueo
         </div>
@@ -340,9 +341,9 @@ export default function Settings({ onBack, onOpenTax, onOpenTour }) {
         <button className="btn" onClick={lock}>
           Bloquear ahora
         </button>
-      </section>
+      </section>}
 
-      <BioCard />
+      {!demo && <BioCard />}
 
       <TargetsCard />
 
@@ -368,6 +369,7 @@ export default function Settings({ onBack, onOpenTax, onOpenTour }) {
         </button>
       </section>
 
+      {!demo && <>
       <section className="card">
         <div className="card-title">Cambiar contraseña maestra</div>
         <p className="muted">
@@ -394,6 +396,7 @@ export default function Settings({ onBack, onOpenTax, onOpenTour }) {
           Borrar bóveda definitivamente
         </button>
       </section>
+      </>}
     </div>
   );
 }

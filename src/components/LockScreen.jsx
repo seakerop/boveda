@@ -32,7 +32,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // marca una combinación), 'closing' al volver a bloquear (la puerta se cierra),
 // 'none' en cualquier otro caso.
 export default function LockScreen({ entry = 'none' }) {
-  const { stage, unlock, unlockWithBio, bioState, createAndOpen, importBackup } = useBoveda();
+  const { stage, unlock, unlockWithBio, bioState, createAndOpen, importBackup, openDemo } = useBoveda();
   const [pw, setPw] = useState('');
   const [pw2, setPw2] = useState('');
   const [ack, setAck] = useState(false);
@@ -139,6 +139,14 @@ export default function LockScreen({ entry = 'none' }) {
     }
   }
 
+  async function tryDemo() {
+    setErr('');
+    skipIntro();
+    setBusy(true);
+    if (anim) doorRef.current?.spin();
+    await openDemo(openDoor);
+  }
+
   async function onImport(e) {
     const f = e.target.files?.[0];
     e.target.value = '';
@@ -219,6 +227,14 @@ export default function LockScreen({ entry = 'none' }) {
             Han pasado 14 días: hoy toca escribir la contraseña, de recordatorio para que no se te olvide. Después la huella
             vuelve a estar disponible.
           </p>
+        )}
+        {stage === 'setup' && (
+          <div className="demo-entry">
+            <button className="btn btn-demo" disabled={busy} onClick={tryDemo}>
+              Probar con una cartera de ejemplo
+            </button>
+            <p className="bio-note">Datos ficticios para ver la app por dentro. No se guarda nada.</p>
+          </div>
         )}
         <div className="lock-actions">
           <button className="btn-text" onClick={() => fileRef.current?.click()}>

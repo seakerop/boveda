@@ -944,3 +944,15 @@ details > summary.card-title::-webkit-details-marker { display: none; }
   .tour-icon::after, .tour-next::after { display: none; }
   .tour-spark { animation: none; opacity: 0.8; }
 }
+
+/* ---------- cartera de ejemplo ---------- */
+.demo-entry { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); text-align: center; }
+.btn-demo { width: 100%; background: transparent; border-color: rgba(76, 141, 234, 0.4); color: var(--accent); }
+.btn-demo:hover:not(:disabled) { border-color: var(--accent); background: var(--accent-soft); }
+.demo-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin: -4px 0 12px; padding: 10px 14px; border-radius: var(--radius-sm);
+  border: 1px solid rgba(76, 141, 234, 0.3); background: var(--accent-soft);
+  font-size: 13px; color: var(--ink-2);
+}
+.demo-bar .btn-text { flex-shrink: 0; }

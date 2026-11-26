@@ -50,7 +50,7 @@ function Toasts() {
 }
 
 export default function App() {
-  const { stage, bootError, privacy, cyclePrivacy, lock, refreshing, doRefresh, data, mutate } = useBoveda();
+  const { stage, bootError, privacy, cyclePrivacy, lock, refreshing, doRefresh, data, mutate, demo } = useBoveda();
   const [view, setView] = useState({ name: 'dashboard' });
   const [adding, setAdding] = useState(false);
   const [tourAgain, setTourAgain] = useState(false);
@@ -148,6 +148,14 @@ export default function App() {
           </button>
         </div>
       </header>
+      {demo && (
+        <div className="demo-bar" role="status">
+          <span>Cartera de ejemplo con datos ficticios. Los cambios no se guardan.</span>
+          <button className="btn-text" onClick={lock}>
+            Salir
+          </button>
+        </div>
+      )}
       <main>
         {view.name === 'dashboard' && (
           <Dashboard

@@ -6,6 +6,7 @@ import { refreshMarket } from './prices.js';
 import { buildDailySeries, computePositions } from './portfolio.js';
 import { applyBackfill, backfillPatch, DEFAULT_SETTINGS, normalizeVault, VAULT_VERSION } from './migrate.js';
 import { todayStr } from './dates.js';
+import { demoVault } from './demo.js';
 
 const EMPTY_VAULT = () => ({
   version: VAULT_VERSION,
@@ -48,6 +49,12 @@ export function BovedaProvider({ children }) {
   // (ready = hay bóvedas desbloqueables; expired = las hay pero toca contraseña).
   const [bioState, setBioState] = useState({ avail: false, ready: false, expired: false });
   const [bioOn, setBioOn] = useState(false); // la bóveda abierta tiene huella activa
+  // Cartera de ejemplo abierta: sin clave ni registro, así que nada se guarda.
+  const [demo, setDemo] = useState(false);
+  const demoRef = useRef(false);
+  demoRef.current = demo;
+  // Cambia en cada sesión: un refresco que empezó en otra no escribe en esta.
+  const sessionRef = useRef(0);
 
   const keyRef = useRef(null);
   const bioRef = useRef(null); // alta de huella {credId, prfSalt, iv, data, pwAt} del registro abierto
@@ -201,13 +208,40 @@ export function BovedaProvider({ children }) {
     setToasts([]);
     setPrivacy('normal');
     setBioOn(false);
+    setDemo(false);
+    sessionRef.current += 1;
   }, []);
 
   const lock = useCallback(() => {
+    const wasDemo = demoRef.current;
     resetSession();
-    setStage('locked');
+    if (wasDemo) {
+      // Al salir del ejemplo se vuelve a donde se estaba: crear o desbloquear.
+      // Mientras se comprueba, pantalla de carga: con la cartera ya vaciada no
+      // puede quedar ninguna vista abierta leyéndola.
+      setStage('loading');
+      db.allVaults()
+        .then((v) => setStage(v.length ? 'locked' : 'setup'))
+        .catch(() => setStage('setup'));
+    } else {
+      setStage('locked');
+    }
     refreshBio();
   }, [refreshBio, resetSession]);
+
+  const openDemo = useCallback(async (beforeOpen) => {
+    await runBeforeOpen(beforeOpen);
+    sessionRef.current += 1;
+    keyRef.current = null;
+    bioRef.current = null;
+    idRef.current = null;
+    saltRef.current = null;
+    setBioOn(false);
+    setMarket(EMPTY_MARKET());
+    setVault(normalizeVault(demoVault()).vault);
+    setDemo(true);
+    setStage('open');
+  }, []);
 
   async function createVaultRecord(password) {
     const salt = vc.newSalt();
@@ -539,13 +573,13 @@ export function BovedaProvider({ children }) {
       return;
     }
     if (!d.assets.length && !d.debts?.length) return;
-    const id = idRef.current;
+    const session = sessionRef.current;
     refreshBusy.current = true;
     refreshPending.current = false;
     setRefreshing(true);
     try {
       const res = await refreshMarket(d);
-      if (idRef.current !== id) return; // se bloqueó o cambió de bóveda mientras tanto
+      if (sessionRef.current !== session) return; // se bloqueó o cambió de bóveda mientras tanto
       setQuotes(res.quotes);
       setMarketErrors(res.errors);
       updateMarket((m) => {
@@ -563,7 +597,7 @@ export function BovedaProvider({ children }) {
     } finally {
       refreshBusy.current = false;
       setRefreshing(false);
-      if (refreshPending.current && idRef.current === id) {
+      if (refreshPending.current && sessionRef.current === session) {
         refreshPending.current = false;
         setTimeout(() => doRefreshRef.current?.(), 0);
       }
@@ -682,6 +716,8 @@ export function BovedaProvider({ children }) {
     disableBio,
     createAndOpen,
     createDecoy,
+    demo,
+    openDemo,
     lock,
     mutate,
     doRefresh,
