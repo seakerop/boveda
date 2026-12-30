@@ -198,7 +198,7 @@ export default function App() {
               onOpenImport={() => setView({ name: 'import' })}
             />
           )}
-          {view.name === 'tax' && <TaxReport onBack={home} />}
+          {view.name === 'tax' && <TaxReport />}
           {view.name === 'plan' && (
             <Plan onOpenAsset={(id) => setView({ name: 'asset', id })} onOpenSettings={() => setView({ name: 'settings' })} />
           )}
