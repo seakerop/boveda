@@ -402,7 +402,7 @@ h1.total-label { margin-bottom: 0; }
   flex: 0 0 auto; border-radius: 50%;
   display: inline-flex; align-items: center; justify-content: center;
   font-weight: 700; letter-spacing: -0.02em; line-height: 1;
-  color: var(--seg);
+  color: color-mix(in srgb, var(--seg) 85%, #fff);
   background: color-mix(in srgb, var(--seg) 16%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--seg) 30%, transparent);
 }
@@ -448,7 +448,7 @@ h1.total-label { margin-bottom: 0; }
 @media (min-width: 600px) {
   .empty-vault .type-grid { grid-template-columns: repeat(6, 1fr); }
   .empty-vault .type-card { grid-column: span 2; }
-  .empty-vault .type-card:nth-child(n + 4) { grid-column: span 3; }
+  .empty-vault .type-grid .type-card:nth-child(n + 4) { grid-column: span 3; }
 }
 
 /* Panel en dos columnas (escritorio): a la izquierda cuánto y cómo va; a la derecha, qué hay. */
