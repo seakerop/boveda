@@ -6,16 +6,25 @@
 //   sell    venta  (en cash: retirada)         qty, price, fee
 //   cost    gasto que suma al coste sin cambiar la cantidad (reforma de un piso)
 //   income  dividendo / renta cobrada          qty = importe bruto, price = 1, withholding
+//           withholding es TODO lo retenido; withholdingEs, la parte española (el resto
+//           es extranjera). Los cobros antiguos no traen withholdingEs: ver withholdingSplit.
 //   split   desdoblamiento (o contrasplit)     splitFrom → splitTo: cada splitFrom acciones
 //           pasan a ser splitTo. Multiplica la cantidad y deja igual el coste total.
+//
+// Permuta entre criptos: una venta y una compra del mismo día que se señalan la una a
+// la otra con swapTx. Lo que sale de la primera es exactamente lo que entra en la segunda.
 //
 // Importes en la divisa de la operación (txCurrency). Cada operación en divisa
 // guarda el tipo de cambio de SU día (tx.fxRate, EUR por unidad): el coste en
 // euros es el que pagaste de verdad, no el de convertirlo al cambio de hoy.
 
 import { addDays, addMonthsStr, daysBetween, todayStr } from './dates.js';
+import { numToInput } from './format.js';
 
 const EPS = 1e-9;
+// Resto que ya no es posición sino redondeo. Con miles de millones de unidades (memecoins)
+// el error de la coma flotante supera 1e-9: la tolerancia crece con la cantidad.
+const dust = (ref) => Math.max(EPS, Math.abs(ref) * 1e-12);
 
 // Divisas que Yahoo da en centésimas (peniques de Londres, etc.).
 const SUB_UNITS = { GBp: ['GBP', 100], GBX: ['GBP', 100], ZAc: ['ZAR', 100], ILA: ['ILS', 100] };
@@ -112,6 +121,46 @@ export function splitFactor(t) {
   return Number.isFinite(f) && f > 0 ? f : 1;
 }
 
+// Las dos patas de una permuta, o null si no lo es o le falta la otra mitad.
+export function swapLegs(txs, t) {
+  if (!t?.swapTx) return null;
+  const o = txs.find((x) => x.id === t.swapTx);
+  if (!o || o.swapTx !== t.id) return null;
+  if (t.kind === 'sell' && o.kind === 'buy') return { sell: t, buy: o };
+  if (t.kind === 'buy' && o.kind === 'sell') return { sell: o, buy: t };
+  return null;
+}
+
+// ---------- retenciones ----------
+
+// Límite general de los convenios para dividendos (el de EE. UU. también). Hay países
+// con otro: por eso se puede cambiar en cada cobro (tx.treatyPct).
+export const TREATY_PCT = 15;
+
+// País del pagador, si se puede saber: el ISIN manda; si no, el mercado de Madrid.
+export function assetCountry(asset) {
+  const isin = [asset?.isin, asset?.symbol, asset?.ySymbol].find((x) => /^[A-Z]{2}[A-Z0-9]{9}\d$/.test(x || ''));
+  if (isin) return isin.slice(0, 2);
+  return /\.MC$/i.test(asset?.ySymbol || asset?.symbol || '') ? 'ES' : null;
+}
+
+// Reparte lo retenido entre España y el extranjero. Si el cobro no lo dice (dato
+// antiguo, con una sola cifra), se supone por el país: española si la empresa es
+// española y extranjera si no. Es lo prudente: la extranjera solo se deduce hasta el
+// convenio, así que nunca se da por recuperable más de la cuenta. `assumed` lo delata.
+export function withholdingSplit(t, asset) {
+  const total = Math.max(0, n(t.withholding));
+  if (!total) return { es: 0, foreign: 0, assumed: false };
+  if (asset?.type === 'realestate') return { es: total, foreign: 0, assumed: false };
+  if (t.withholdingEs != null) {
+    const es = Math.min(total, Math.max(0, n(t.withholdingEs)));
+    return { es, foreign: total - es, assumed: false };
+  }
+  return assetCountry(asset) === 'ES' ? { es: total, foreign: 0, assumed: true } : { es: 0, foreign: total, assumed: true };
+}
+
+export const treatyPct = (t) => (t.treatyPct != null && t.treatyPct >= 0 && t.treatyPct <= 100 ? n(t.treatyPct) : TREATY_PCT);
+
 // Aplica una operación. `fx` = EUR por unidad de la divisa de la operación.
 export function applyTx(L, t, fx) {
   const q = n(t.qty);
@@ -145,10 +194,11 @@ export function applyTx(L, t, fx) {
     L.realizedEur += proceedsEur - cEur;
     L.sellsEur += proceedsEur;
     L.feesEur += fee * fx;
+    const rest = dust(L.qty);
     L.qty -= sq;
     L.costCur -= cCur;
     L.costEur -= cEur;
-    if (L.qty < EPS) {
+    if (L.qty < rest) {
       L.qty = 0;
       L.costCur = 0;
       L.costEur = 0;
@@ -301,6 +351,29 @@ export function returnStats(flows, end = todayStr()) {
 
 // ---------- informe fiscal (IRPF, España) ----------
 
+// Un cobro en euros con sus retenciones. De la extranjera se puede deducir como mucho lo
+// que permite el convenio (un % del bruto); lo que sobra se reclama al país que lo retuvo.
+// Hay un segundo tope, el tipo medio efectivo de la declaración, que la app no conoce.
+function incomeRow(t, asset, fx) {
+  const gross = incomeGross(t);
+  const { es, foreign, assumed } = withholdingSplit(t, asset);
+  const limitPct = treatyPct(t);
+  const deductible = Math.min(foreign, (gross * limitPct) / 100);
+  return {
+    id: t.id,
+    date: t.date,
+    asset,
+    gross: gross * fx,
+    withholding: (es + foreign) * fx,
+    whEs: es * fx,
+    whForeign: foreign * fx,
+    deductible: deductible * fx,
+    excess: (foreign - deductible) * fx,
+    limitPct,
+    assumed,
+  };
+}
+
 // Hacienda calcula las ganancias de valores homogéneos por FIFO (art. 37.2 LIRPF):
 // se venden primero los títulos comprados primero. Esto NO coincide con el coste
 // medio que usa el resto de la app, y por eso el informe va aparte.
@@ -332,6 +405,7 @@ export function taxReport(data, year) {
             id: t.id,
             date: t.date,
             qty: n(t.qty),
+            start: n(t.qty), // para saber cuándo lo que queda es solo redondeo
             unitEur: ((n(t.qty) * n(t.price) + n(t.fee)) * fx) / n(t.qty),
             cap: n(t.qty) - (futureCap[t.id] || 0),
             deferred: futureDeferred[t.id] || 0,
@@ -342,14 +416,16 @@ export function taxReport(data, year) {
           const sf = splitFactor(t);
           for (const lot of lots) {
             lot.qty *= sf;
+            lot.start *= sf;
             lot.cap *= sf;
             lot.unitEur /= sf;
           }
         } else if (t.kind === 'sell') {
           let rem = n(t.qty);
+          const tiny = dust(rem);
           let acq = 0;
           let integrated = 0;
-          while (rem > EPS && lots.length) {
+          while (rem > tiny && lots.length) {
             const lot = lots[0];
             const take = Math.min(rem, lot.qty);
             acq += take * lot.unitEur;
@@ -362,7 +438,7 @@ export function taxReport(data, year) {
             lot.qty -= take;
             lot.cap = Math.min(lot.cap, lot.qty);
             rem -= take;
-            if (lot.qty <= EPS) lots.shift();
+            if (lot.qty <= dust(lot.start)) lots.shift();
           }
           const transm = (n(t.qty) * n(t.price) - n(t.fee)) * fx;
           const base = transm - acq;
@@ -409,7 +485,9 @@ export function taxReport(data, year) {
             deferred = (loss * (q - need)) / q;
           }
           if (!t.date.startsWith(ys)) continue;
+          const swap = swapLegs(data.transactions, t);
           sales.push({
+            id: t.id,
             date: t.date,
             asset: a,
             qty: n(t.qty),
@@ -418,24 +496,27 @@ export function taxReport(data, year) {
             resultado: base + deferred - integrated,
             deferred,
             integrated,
-            unmatched: rem > EPS,
+            unmatched: rem > tiny,
             twoMonths: deferred > 0.005,
+            // Permuta: qué cripto se recibió a cambio.
+            swap: swap ? { asset: data.assets.find((x) => x.id === swap.buy.assetId) || null, qty: n(swap.buy.qty) } : null,
           });
         } else if (t.kind === 'income' && t.date.startsWith(ys)) {
-          income.push({ date: t.date, asset: a, gross: incomeGross(t) * fx, withholding: n(t.withholding) * fx });
+          income.push(incomeRow(t, a, fx));
         }
       }
     } else if (a.type === 'realestate') {
       for (const t of txs) {
         if (t.kind === 'income' && t.date.startsWith(ys)) {
           const fx = fxOf(t);
-          income.push({ date: t.date, asset: a, gross: incomeGross(t) * fx, withholding: n(t.withholding) * fx, rent: true });
+          income.push({ ...incomeRow(t, a, fx), rent: true });
         }
       }
     }
   }
-  sales.sort((x, y) => (x.date < y.date ? -1 : 1));
-  income.sort((x, y) => (x.date < y.date ? -1 : 1));
+  const byDate = (x, y) => (x.date < y.date ? -1 : x.date > y.date ? 1 : 0);
+  sales.sort(byDate);
+  income.sort(byDate);
   const sum = (arr, f) => arr.reduce((s, x) => s + f(x), 0);
   const stockSales = sales.filter((s) => s.asset.type === 'stock');
   const cryptoSales = sales.filter((s) => s.asset.type === 'crypto');
@@ -452,7 +533,16 @@ export function taxReport(data, year) {
     income,
     stock: block(stockSales),
     crypto: block(cryptoSales),
-    dividends: { gross: sum(divs, (x) => x.gross), withholding: sum(divs, (x) => x.withholding) },
+    total: block(sales),
+    dividends: {
+      gross: sum(divs, (x) => x.gross),
+      withholding: sum(divs, (x) => x.withholding),
+      whEs: sum(divs, (x) => x.whEs),
+      whForeign: sum(divs, (x) => x.whForeign),
+      deductible: sum(divs, (x) => x.deductible),
+      excess: sum(divs, (x) => x.excess),
+      assumed: divs.filter((x) => x.assumed).length,
+    },
     rents: { gross: sum(rents, (x) => x.gross), withholding: sum(rents, (x) => x.withholding) },
     missingFx: [...missing],
   };
@@ -469,4 +559,67 @@ export function taxYears(data) {
     }
   }
   return [...ys].sort((a, b) => b - a);
+}
+
+// ---------- CSV del informe ----------
+
+const csvNum = (v) => (Number.isFinite(v) ? v.toFixed(2).replace('.', ',') : '');
+const csvCell = (s) => `"${String(s ?? '').replace(/"/g, '""')}"`;
+
+export function taxCsv(r) {
+  const nameOf = (a) => a?.symbol || a?.name || '';
+  const rows = [
+    ['Tipo', 'Fecha', 'Activo', 'Cantidad', 'Valor de transmisión (€)', 'Valor de adquisición (€)', 'Resultado (€)', 'Aviso'],
+  ];
+  for (const s of r.sales) {
+    rows.push([
+      s.swap ? 'Permuta cripto' : s.asset.type === 'crypto' ? 'Venta cripto' : 'Venta acciones/ETF',
+      s.date,
+      nameOf(s.asset),
+      numToInput(s.qty),
+      csvNum(s.transmision),
+      csvNum(s.adquisicion),
+      csvNum(s.resultado),
+      [
+        s.swap ? `Permutado por ${numToInput(s.swap.qty)} ${nameOf(s.swap.asset)}` : '',
+        s.deferred > 0.005 ? `Regla 2 meses: ${csvNum(s.deferred)} € aplazados` : '',
+        s.integrated > 0.005 ? `Incluye ${csvNum(s.integrated)} € de pérdida aplazada` : '',
+        s.unmatched ? 'Faltan compras registradas' : '',
+      ]
+        .filter(Boolean)
+        .join(' · '),
+    ]);
+  }
+  rows.push([]);
+  rows.push([
+    'Tipo',
+    'Fecha',
+    'Activo',
+    'Bruto (€)',
+    'Retención española (€)',
+    'Retención extranjera (€)',
+    'Extranjera deducible, máximo (€)',
+    'Neto (€)',
+    'Aviso',
+  ]);
+  for (const x of r.income) {
+    rows.push([
+      x.rent ? 'Alquiler' : 'Dividendo',
+      x.date,
+      nameOf(x.asset),
+      csvNum(x.gross),
+      csvNum(x.whEs),
+      csvNum(x.whForeign),
+      csvNum(x.deductible),
+      csvNum(x.gross - x.withholding),
+      [
+        x.assumed ? 'Origen de la retención supuesto por el mercado: compruébalo' : '',
+        x.excess > 0.005 ? `${csvNum(x.excess)} € por encima del ${String(x.limitPct).replace('.', ',')} % del convenio` : '',
+      ]
+        .filter(Boolean)
+        .join(' · '),
+    ]);
+  }
+  // BOM para que Excel en español abra bien los acentos; ; como separador.
+  return '\uFEFF' + rows.map((row) => row.map(csvCell).join(';')).join('\r\n');
 }
