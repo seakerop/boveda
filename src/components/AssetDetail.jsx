@@ -577,7 +577,7 @@ function TxModal({ asset, tx, marketPrice, onClose, onDelete }) {
                   : `Importe (${curLabel})`}
               <NumberInput value={amount} onChange={setAmount} autoFocus={!editing} />
               {kind === 'cost' && (
-                <span className="field-hint">Reformas o mejoras: suben el coste del inmueble (y lo que se descuenta al venderlo).</span>
+                <span className="field-hint">Suma al coste del inmueble. En la renta, al venderlo solo descuentan las mejoras, no las reparaciones.</span>
               )}
             </label>
           )}
@@ -804,6 +804,7 @@ export default function AssetDetail({ assetId, onBack }) {
     });
   }
   function delValuation(v) {
+    const at = data.valuations.findIndex((x) => x.id === v.id);
     mutate((d) => {
       d.valuations = d.valuations.filter((x) => x.id !== v.id);
       return d;
@@ -811,8 +812,8 @@ export default function AssetDetail({ assetId, onBack }) {
     notify('Valoración borrada', {
       undo: () =>
         mutate((d) => {
-          if (!d.valuations.some((x) => x.id === v.id)) d.valuations.push(v);
-          d.valuations.sort((a, b) => (a.date < b.date ? -1 : 1));
+          // En su sitio: si hay dos del mismo día vale la última.
+          if (!d.valuations.some((x) => x.id === v.id)) d.valuations.splice(at, 0, v);
           return d;
         }),
     });

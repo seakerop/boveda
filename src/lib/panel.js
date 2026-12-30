@@ -23,7 +23,9 @@ export function periodRows(series, key, from = null) {
   const used = (r) => Math.abs(value(r)) > 0.005 || Math.abs(line(r)) > 0.005;
   let first = 0;
   while (first < series.length && !used(series[first])) first++;
-  const whole = start <= first; // el periodo empieza antes que los datos: se parte de cero
+  // Si el periodo empieza antes que los datos se parte de cero; si empieza justo el
+  // primer día, lo ganado ese día ya pasó y no es de este periodo.
+  const whole = !from || (first < series.length && series[first].date > from);
   start = Math.max(start, first);
   const base = whole ? null : series[start];
   if (start >= series.length) return [];

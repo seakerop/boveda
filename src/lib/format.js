@@ -111,7 +111,9 @@ export function numToInput(v) {
   const x = +v;
   if (x === 0) return '0';
   const decimals = Math.min(20, Math.max(0, 12 - Math.ceil(Math.log10(Math.abs(x)))));
-  return x.toFixed(decimals).replace(/\.?0+$/, '').replace('.', ',');
+  const s = x.toFixed(decimals);
+  // Solo sobran los ceros de detrás de la coma: 1000000000000 no es 1.
+  return s.includes('.') ? s.replace(/\.?0+$/, '').replace('.', ',') : s;
 }
 
 // Redondeo a cifras significativas (para precios de criptos de céntimos de céntimo).

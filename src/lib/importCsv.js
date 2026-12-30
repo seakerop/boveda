@@ -275,15 +275,17 @@ export function inferDateOrder(values) {
   let dmy = 0;
   let mdy = 0;
   let unsure = 0;
+  let short = false; // año de dos cifras: 24-03-15 puede empezar por el año
   for (const v of values) {
-    const m = String(v ?? '').trim().match(/^(\d{1,2})[-/.](\d{1,2})[-/.](?:\d{4}|\d{2})(?!\d)/);
+    const m = String(v ?? '').trim().match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4}|\d{2})(?!\d)/);
     if (!m) continue;
+    if (m[3].length === 2) short = true;
     if (Number(m[1]) > 12) dmy++;
     else if (Number(m[2]) > 12) mdy++;
     else unsure++;
   }
   if (!dmy && !mdy) return { order: 'dmy', unsure: unsure > 0 };
-  return { order: mdy > dmy ? 'mdy' : 'dmy', unsure: false };
+  return { order: mdy > dmy ? 'mdy' : 'dmy', unsure: short };
 }
 
 // ---------- piezas comunes de los formatos ----------
@@ -359,7 +361,8 @@ function finish(c) {
   }
   // Un abono de comisión rebaja lo pagado (o sube lo cobrado): va en el precio.
   ops = ops.map((op) => {
-    if (op.kind === 'income' || op.kind === 'split' || !(op.fee < 0) || op.feeCur !== op.cur) return op.fee < 0 ? { ...op, fee: 0 } : op;
+    if (op.kind === 'income' || op.kind === 'split' || !(op.fee < 0)) return op;
+    if (op.feeCur !== op.cur) return { ...op, fee: 0, notes: [...op.notes, 'El abono de comisión viene en otra divisa y no se ha contado.'] };
     const total = op.qty * op.price + (op.kind === 'buy' ? op.fee : -op.fee);
     return total > 0 ? { ...op, price: total / op.qty, fee: 0, notes: [...op.notes, 'El abono de comisión va incluido en el precio.'] } : { ...op, fee: 0 };
   });
@@ -502,6 +505,26 @@ function degiroAccountCols(head) {
   return Object.values(k).every((i) => i >= 0) && head[k.change + 1] === '' ? k : null;
 }
 
+// Un dividendo que el broker anula o corrige otro día viene en negativo: se descuenta
+// del cobro que corrige (el del mismo importe o, si no, el último anterior que lo cubra).
+function netReversals(c, pays, same) {
+  const list = [...pays.entries()].sort(([, a], [, b]) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  for (const [id, r] of list) {
+    if (!(round(r.gross) < 0)) continue;
+    const prior = list.filter(([, p]) => p !== r && p.cur === r.cur && same(p, r) && p.date <= r.date && round(p.gross + r.gross) >= 0 && p.gross > 0).map(([, p]) => p);
+    const hit = prior.findLast((p) => Math.abs(p.gross + r.gross) < 0.005) || prior.at(-1);
+    if (!hit) continue;
+    hit.gross += r.gross;
+    hit.tax += r.tax;
+    if (r.taxEs) hit.taxEs = (hit.taxEs || 0) + r.taxEs;
+    hit.fixed = true;
+    pays.delete(id);
+    c.skip(r.line, `Corrección de ${r.name || r.symbol || r.isin}`, `Descontada del dividendo del ${hit.date.split('-').reverse().join('/')}.`, r.date);
+  }
+}
+const VOIDED = 'El broker lo anuló después con una corrección.';
+const ORPHAN = 'Anula un dividendo que no está en este archivo: bórralo a mano si lo tienes apuntado.';
+
 // El extracto de la cuenta de Degiro: de aquí salen los dividendos, que no están
 // en el de transacciones. Las compras y ventas se leen de aquel.
 function parseDegiroAccount(rows, h, k) {
@@ -536,10 +559,11 @@ function parseDegiroAccount(rows, h, k) {
       c.skip(line, desc, FEE_ALONE, date);
     } else c.skip(line, desc || name, CASH_MOVE, date);
   }
+  netReversals(c, pays, (a, b) => (a.isin || a.name) === (b.isin || b.name));
   for (const [id, p] of pays) {
     const gross = round(p.gross);
     const wh = round(p.tax);
-    if (gross <= 0) c.skip(p.line, `Dividendo de ${p.name}`, 'El dividendo se anuló o falta el cobro en este archivo.', p.date);
+    if (gross <= 0) c.skip(p.line, `Dividendo de ${p.name}`, p.fixed ? VOIDED : gross < 0 ? ORPHAN : 'Falta el cobro en este archivo.', p.date);
     else c.add({ line: p.line, kind: 'income', isin: p.isin, name: p.name, date: p.date, qty: gross, price: 1, cur: p.cur, withholding: Math.max(0, wh) }, `degiro-dividendo:${id}`);
   }
   return finish(c);
@@ -722,11 +746,12 @@ function parseIbkr(rows) {
       fee: -t.fee || 0,
     }, `ibkr:${date} ${t.when?.time}:${t.symbol}:${t.qty}:${t.price}`);
   }
+  netReversals(c, pays, (a, b) => a.symbol === b.symbol);
   for (const [id, p] of pays) {
     const info = instruments.get(p.symbol) || {};
     const gross = round(p.gross);
     const name = info.name || p.symbol;
-    if (gross <= 0) c.skip(p.line, `Dividendo de ${name}`, p.gross ? 'El dividendo se anuló.' : 'Retención sin su dividendo en este archivo.', p.date);
+    if (gross <= 0) c.skip(p.line, `Dividendo de ${name}`, p.fixed ? VOIDED : gross < 0 ? ORPHAN : 'Retención sin su dividendo en este archivo.', p.date);
     else c.add({ line: p.line, kind: 'income', symbol: p.symbol, isin: info.isin || p.isin, name, date: p.date, qty: gross, price: 1, cur: p.cur, withholding: Math.max(0, round(p.tax)), ...(p.known ? { withholdingEs: Math.max(0, round(p.taxEs)) } : {}) }, `ibkr-dividendo:${id}`);
   }
   return finish(c);
@@ -1009,6 +1034,15 @@ export function guessLayout(rows) {
     // Si la primera fila ancha ya trae una fecha, son datos y no títulos.
     best.header = rows[h].cells.some((x) => parseDate(x)) && h === 0 ? -1 : h;
   }
+  // «Moneda» puede ser la cripto o la divisa: lo dice lo que hay debajo.
+  const s = best.map.symbol;
+  if (best.header >= 0 && s != null && best.map.currency == null && /^moneda$/.test(norm(rows[best.header].cells[s]))) {
+    const seen = rows.slice(best.header + 1).map((r) => r.cells[s]).filter(Boolean);
+    if (seen.length && seen.every((x) => asCur(x) === 'GBp' || FIAT.has(upper(x)))) {
+      best.map = { ...best.map, currency: s };
+      delete best.map.symbol;
+    }
+  }
   return { header: best.header, map: best.map };
 }
 export { guessMap };
@@ -1087,11 +1121,14 @@ export function parseGeneric(rows, header, map, opts) {
       const price = num('price');
       const gross = amount ?? (price != null && qty ? price * qty : price);
       if (opts.cls === 'crypto') c.skip(line, what, 'La app no guarda dividendos ni recompensas de cripto.', date);
+      else if (gross < 0) c.skip(line, what, 'Importe negativo: parece la anulación de un dividendo. Desmarca el cobro que corrige.', date);
       else {
         const es = Math.abs(num('withholdingEs') ?? 0);
         const wh = round(Math.abs(num('withholding') ?? 0) + es);
         c.add({ ...base, qty: Math.abs(gross ?? NaN), price: 1, withholding: wh, ...(map.withholdingEs != null ? { withholdingEs: es } : {}) }, ref);
       }
+    } else if (kind === 'buy' && qty < 0) {
+      c.skip(line, what, 'Compra con cantidad negativa: parece una anulación. Desmarca la compra que corrige.', date);
     } else {
       const q = Math.abs(qty ?? NaN);
       c.add({ ...base, qty: q, price: num('price') ?? Math.abs(amount ?? NaN) / q, fee: Math.abs(num('fee') ?? 0) }, ref);
@@ -1310,6 +1347,22 @@ export function checkPositions(transactions, chosen) {
     problems.push({ assetId, tx: v.tx, available: v.available, already: !validateSequence(old).ok, fromFile: fresh.some((t) => t.id === v.tx.id) });
   }
   return { problems, first };
+}
+
+// Vender antes de comprar y acabar justo a cero huele a venta en corto, no a que falte
+// historial: quitar solo la venta dejaría unas acciones que nunca se han tenido.
+export function looksShort(transactions, chosen, assetId) {
+  const all = sortTxs([...transactions.filter((t) => t.assetId === assetId), ...chosen.filter((it) => it.assetId === assetId).map(newTx)]);
+  let qty = 0;
+  let below = false;
+  for (const t of all) {
+    if (t.kind === 'buy') qty += t.qty;
+    else if (t.kind === 'sell') qty -= t.qty;
+    else if (t.kind === 'split') qty *= splitFactor(t);
+    if (qty < -EPS) below = true;
+    else if (below && Math.abs(qty) <= EPS) return true;
+  }
+  return false;
 }
 
 // Ventas que habría que dejar fuera para que cuadre un activo (claves de item).

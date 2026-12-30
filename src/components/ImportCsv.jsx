@@ -18,6 +18,7 @@ import {
   inferOptions,
   KIND_NAME,
   listValues,
+  looksShort,
   mappingGap,
   matchExisting,
   MAX_BYTES,
@@ -538,7 +539,7 @@ function OpRow({ it, on, half, onToggle, show }) {
   );
 }
 
-function AssetGroup({ asset, isNew, items, selected, isHalf, onToggle, onSet, problem, onFix, show }) {
+function AssetGroup({ asset, isNew, items, selected, isHalf, onToggle, onSet, problem, short, onFix, show }) {
   const [all, setAll] = useState(false);
   const on = items.filter(selected).length;
   // La operación que hace fallar el saldo se enseña siempre.
@@ -570,10 +571,12 @@ function AssetGroup({ asset, isNew, items, selected, isHalf, onToggle, onSet, pr
             {qty(problem.available)}.{' '}
             {problem.already
               ? 'Esta posición ya no cuadraba antes de importar: corrígela en su ficha.'
+              : short
+                ? 'Parece una venta en corto (vender primero y comprar después), y la app no las lleva. Lo más limpio es no importar este valor.'
               : 'Suele pasar si el archivo no empieza en la primera compra, si falta apuntar un desdoblamiento o si te llegaron de otra cuenta.'}
           </p>
           <div className="imp-problem-actions">
-            {!problem.already && (
+            {!problem.already && !short && (
               <button className="btn" onClick={() => onFix(asset.id)}>
                 Dejar fuera las ventas que no cuadran
               </button>
@@ -1074,6 +1077,7 @@ export default function ImportCsv({ onBack }) {
               onToggle={(k, on) => setMany([k], on)}
               onSet={setMany}
               problem={problems.find((p) => p.assetId === assetId)}
+              short={problems.some((p) => p.assetId === assetId) && looksShort(data.transactions, chosen, assetId)}
               onFix={(id) => setMany(sellsToDrop(data.transactions, chosen, id), false)}
               show={show}
             />

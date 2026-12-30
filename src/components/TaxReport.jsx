@@ -290,6 +290,10 @@ export default function TaxReport() {
             Si vendes acciones o ETF con pérdidas y compras lo mismo dos meses antes o después, la pérdida de lo recomprado no
             cuenta todavía: se aplaza a cuando vendas esos títulos. El resultado ya lo tiene en cuenta.
           </p>
+          <p>
+            En fondos y en algunas bolsas de fuera de la UE el plazo puede ser de un año en vez de dos meses. La app usa
+            siempre dos: si es tu caso, revísalo.
+          </p>
           <p>Solo se detecta dentro de la misma ficha. El mismo ETF comprado en dos bolsas cuenta por separado.</p>
         </Help>
         <Help title="Retenciones de los dividendos">

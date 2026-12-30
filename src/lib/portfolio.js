@@ -131,7 +131,7 @@ export function computePositions(data, quotes, today = todayStr()) {
     }
 
     const pnl = valueEur != null && costEur != null && a.type !== 'cash' ? valueEur - costEur : null;
-    if (a.type !== 'cash' && L.qty > 0 && valueEur != null) flows.push({ date: today, amount: valueEur });
+    if (a.type !== 'cash' && L.qty > 0 && valueEur != null) flows.push({ date: today, amount: valueEur, value: true });
     const flowsOk = flows.every((f) => Number.isFinite(f.amount));
     // Una posición cerrada se mide hasta su último movimiento, no hasta hoy.
     const closedNow = a.type !== 'cash' && L.qty <= 0 && txs.length > 0;

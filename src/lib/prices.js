@@ -5,7 +5,7 @@
 // Las cantidades del usuario NUNCA viajan en estas peticiones: solo tickers públicos.
 
 import { todayStr } from './dates.js';
-import { fxBase } from './ledger.js';
+import { fxBase, fxNow } from './ledger.js';
 
 export { todayStr };
 
@@ -188,9 +188,15 @@ export async function currentPrice(picked) {
   return { price: q.price, currency: q.currency };
 }
 
-function mergeToday(cache, price, currency) {
+function mergeToday(cache, price, currency, fxCache) {
   if (!cache || price == null) return;
-  if (currency && cache.currency !== currency) return;
+  if (currency && cache.currency !== currency) {
+    // Criptos con histórico en dólares y precio de hoy en euros: se pasa a dólares para
+    // que la gráfica acabe en el mismo valor que la cabecera.
+    const fx = currency === 'EUR' ? fxNow(fxCache, cache.currency) : null;
+    if (!(fx > 0)) return;
+    price /= fx;
+  }
   const t = todayStr();
   const map = new Map(cache.daily);
   map.set(t, price);
@@ -269,7 +275,7 @@ export async function refreshMarket(data) {
     const q = cgPrices[a.cgId];
     if (!(q?.eur > 0)) continue;
     quotes[a.id] = { price: q.eur, change24h: q.eur_24h_change ?? null, currency: 'EUR' };
-    mergeToday(priceCache[a.id], q.eur, 'EUR');
+    mergeToday(priceCache[a.id], q.eur, 'EUR', fxCache);
   }
   for (const a of stocks) {
     try {

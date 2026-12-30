@@ -204,6 +204,7 @@ function ChartCard({ series, privacy, tab, setTab, range, setRange, prefs, setPr
     items.push({ k: 'a', label: isCash ? `Entradas menos salidas` : 'Aportado', main: moneySigned(row.added, privacy) });
   }
   if (percent && isCash) items.push({ k: 'c', label: when || name, main: 'Sin rentabilidad' });
+  const foreignCash = data.assets.some((a) => a.type === 'cash' && (a.currency || 'EUR') !== 'EUR');
   const spoken = items.map((x) => `${x.label}: ${x.main === '•••••' ? 'oculto' : x.main}${x.sub ? `, ${x.sub}` : ''}`).join('. ');
 
   return (
@@ -290,7 +291,7 @@ function ChartCard({ series, privacy, tab, setTab, range, setRange, prefs, setPr
           {showLine
             ? 'La distancia entre la gráfica y la línea discontinua es lo que llevas ganado desde el principio.'
             : tab === 'total'
-              ? 'Aportado incluye lo ahorrado en cuentas y la deuda devuelta. No es ganancia.'
+              ? `Aportado incluye lo ahorrado en cuentas y la deuda devuelta${foreignCash ? ', y lo que cambian de valor tus cuentas en otra divisa' : ''}. No es ganancia.`
               : 'Aportado es lo que has puesto menos lo que has sacado. No es ganancia.'}
         </p>
       )}

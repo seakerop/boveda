@@ -21,7 +21,9 @@ const joinO = (l) => (l.length > 1 ? `${l.slice(0, -1).join(', ')} o ${l[l.lengt
 // guardado cada activo ni sustituye a mirar las reglas.
 function foreignNotice(data, series, today) {
   const row = series?.find((r) => r.date === `${Number(today.slice(0, 4)) - 1}-12-31`);
-  const f = foreignReport(today, data.settings.abroad, row);
+  // Los inmuebles se miran por lo que costaron o por lo que valen, lo que sea más: para
+  // este modelo suele contar el valor de adquisición, y aquí solo se decide si recordarlo.
+  const f = foreignReport(today, data.settings.abroad, row && { ...row, realestate: Math.max(row.realestate, row.c_realestate || 0) });
   if (!f) return null;
   const what = [
     f.m720.length && `más de 50.000 € en ${joinO(f.m720.map((k) => BLOCK_NAMES[k]))} fuera de España (modelo 720)`,

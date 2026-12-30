@@ -4,7 +4,7 @@
 //  3. upcomingCash: cuotas y cobros de los próximos 12 meses.
 // Todo es aritmética sobre los datos de la bóveda: nada predice el mercado.
 
-import { addMonthsStr } from './dates.js';
+import { addMonthsStr, daysBetween } from './dates.js';
 import { fxNow, incomeGross, sortTxs, splitFactor, txCurrency, txFx } from './ledger.js';
 
 export const PLAN_TYPES = ['crypto', 'stock', 'realestate', 'cash'];
@@ -274,7 +274,11 @@ function estimateIncome(incomes, today, end) {
     const amount = median(list.slice(-3).map((x) => x.amount));
     return slots(1).map((date) => ({ date, amount })).filter(inWindow);
   }
-  const repeated = list.map((x) => ({ date: addMonthsStr(x.date, 12), amount: x.amount })).filter(inWindow);
+  // Si este año ya se ha cobrado por esas fechas (se adelantó unos días), no se repite.
+  const paid = (date) => list.some((x) => Math.abs(daysBetween(x.date, date)) <= 31);
+  const repeated = list
+    .map((x) => ({ date: addMonthsStr(x.date, 12), amount: x.amount }))
+    .filter((x) => inWindow(x) && !paid(x.date));
   if (gaps.length >= 2 && gaps.every((g) => g === 3) && monthDiff(last.date, today) <= 4) {
     const amount = mean(list.map((x) => x.amount));
     for (const date of slots(3)) {

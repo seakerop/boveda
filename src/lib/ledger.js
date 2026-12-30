@@ -330,12 +330,18 @@ export function returnStats(flows, end = todayStr()) {
   const putIn = -valid.filter((f) => f.amount < 0).reduce((s, f) => s + f.amount, 0);
   if (putIn <= 0) return null;
   const gain = valid.reduce((s, f) => s + f.amount, 0);
+  // Se mira al acabar cada día, como la gráfica del panel (periodRows): vender uno y
+  // comprar otro la misma tarde no es haber puesto el doble. Lo que vale hoy (value)
+  // no es dinero que se haya sacado.
   let running = 0;
   let peak = 0;
-  for (const f of valid) {
-    running -= f.amount;
-    if (running > peak) peak = running;
-  }
+  let intraday = 0;
+  valid.forEach((f, i) => {
+    if (!f.value) running -= f.amount;
+    intraday = Math.max(intraday, running);
+    if (valid[i + 1]?.date !== f.date) peak = Math.max(peak, running);
+  });
+  if (peak <= 0.005) peak = intraday; // todo comprado y vendido en el día
   const invested = peak > 0 ? peak : putIn;
   const days = daysBetween(valid[0].date, end);
   const irr = days >= 365 ? xirr(valid) : null;
