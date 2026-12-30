@@ -625,7 +625,7 @@ export function BovedaProvider({ children }) {
         // mientras eliges dónde guardar el backup.
         const release = holdHideLock();
         try {
-          await navigator.share({ files: [file], title: 'Backup de Bóveda' });
+          await navigator.share({ files: [file], title: 'Copia de seguridad de Bóveda' });
           shared = true;
         } catch (e) {
           if (e?.name === 'AbortError') return { ok: false, cancelled: true };
@@ -762,7 +762,7 @@ export function BovedaProvider({ children }) {
   // a cualquiera con un archivo qué bóvedas existen aquí.
   const openBackup = useCallback(async (backup, password) => {
     const hit = await tryOpen(backup, password);
-    if (!hit) throw new Error('Esa contraseña no abre este backup. Es la que tenías cuando lo hiciste.');
+    if (!hit) throw new Error('Esa contraseña no abre esta copia. Es la que tenías cuando la hiciste.');
     const out = { backup, key: hit.key, data: hit.data, summary: vaultSummary(hit.data), replaces: null };
     for (const v of await db.allVaults()) {
       const same = v.salt === backup.salt && (v.iter || vc.PBKDF2_ITER) === backup.iter;

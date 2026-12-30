@@ -73,7 +73,7 @@ const isB64 = (s) => typeof s === 'string' && s.length > 0 && /^[A-Za-z0-9+/]+={
 
 // Lee y valida el texto de una copia. La fecha va sin cifrar: orienta, no prueba nada.
 export function parseBackup(text) {
-  const bad = () => new Error('El archivo no es un backup de Bóveda válido.');
+  const bad = () => new Error('El archivo no es una copia de Bóveda válida.');
   let j;
   try {
     j = JSON.parse(text);
@@ -81,7 +81,7 @@ export function parseBackup(text) {
     throw bad();
   }
   if (j?.format !== 'boveda-backup' || !isB64(j.salt) || !isB64(j.iv) || !isB64(j.data)) throw bad();
-  if (j.version > 1) throw new Error('Este backup es de una versión más nueva de la app. Actualízala y vuelve a probar.');
+  if (j.version > 1) throw new Error('Esta copia es de una versión más nueva de la app. Actualízala y vuelve a probar.');
   const iter = j.iter || PBKDF2_ITER;
   // Un archivo manipulado con iteraciones desorbitadas colgaría el desbloqueo.
   if (!Number.isInteger(iter) || iter < 100000 || iter > 5000000) throw bad();

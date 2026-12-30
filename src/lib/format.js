@@ -51,12 +51,6 @@ export function fmtPct(v, signed = true) {
   return `${r > 0 ? '+' : r < 0 ? '−' : ''}${s}%`;
 }
 
-// Tipo de interés: 3,85 %
-export function fmtRate(v) {
-  if (v == null || !Number.isFinite(v)) return '—';
-  return `${v.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} %`;
-}
-
 export function fmtCompactEur(v) {
   if (v == null || !Number.isFinite(v)) return '—';
   return `${new Intl.NumberFormat('es-ES', { useGrouping: 'always', notation: 'compact', maximumFractionDigits: 1 }).format(v)} €`;

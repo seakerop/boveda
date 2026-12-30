@@ -626,7 +626,7 @@ export function taxCsv(r) {
       csvNum(x.gross - x.withholding),
       [
         x.assumed ? 'Origen de la retención supuesto por el mercado: compruébalo' : '',
-        x.excess > 0.005 ? `${csvNum(x.excess)} € por encima del ${String(x.limitPct).replace('.', ',')} % del convenio` : '',
+        x.excess > 0.005 ? `${csvNum(x.excess)} € por encima del ${String(x.limitPct).replace('.', ',')}% del convenio` : '',
       ]
         .filter(Boolean)
         .join(' · '),
