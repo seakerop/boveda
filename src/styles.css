@@ -788,7 +788,7 @@ input.switch:focus { box-shadow: 0 0 0 3px rgba(76, 141, 234, 0.25); }
 .sch-table th:first-child { width: 17%; }
 .sch-table thead th { position: static; }
 @media (max-width: 480px) { .sch-table { font-size: 12px; letter-spacing: -0.01em; } }
-.summary-note { margin-left: auto; font-weight: 500; color: var(--muted); text-transform: none; letter-spacing: 0; white-space: nowrap; }
+.summary-note { margin-left: auto; font-size: 12.5px; font-weight: 500; color: var(--muted); text-transform: none; letter-spacing: 0; white-space: nowrap; }
 .card-title .summary-chev { color: var(--muted); transition: transform 0.2s; }
 details[open] > summary .summary-chev { transform: rotate(90deg); }
 
