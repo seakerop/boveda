@@ -1,9 +1,22 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useBoveda } from '../lib/store.jsx';
-import { assetDailyEurPairs, SEGMENTS, txMarkers, weeklyFromPairs } from '../lib/portfolio.js';
+import { assetDailyEurPairs, SEGMENTS, swapValue, txMarkers, weeklyFromPairs } from '../lib/portfolio.js';
 import { euriborMap, loanState } from '../lib/loan.js';
-import { fxAt, fxBase, incomeGross, qtyAvailableOn, sortTxs, splitFactor, txCurrency } from '../lib/ledger.js';
-import { planDeleteAsset, planDeleteTx, planSaveTx, sequenceBroken } from '../lib/ops.js';
+import {
+  fxAt,
+  fxBase,
+  incomeGross,
+  qtyAvailableOn,
+  sortTxs,
+  splitFactor,
+  swapLegs,
+  TREATY_PCT,
+  treatyPct,
+  txCurrency,
+  withholdingSplit,
+} from '../lib/ledger.js';
+import { planDeleteAsset, planDeleteTx, planSaveSwap, planSaveTx, sequenceBroken, snapQty } from '../lib/ops.js';
+import { searchCrypto } from '../lib/prices.js';
 import {
   fmtEur,
   fmtPct,
@@ -22,34 +35,273 @@ import Icon, { AssetAvatar } from './Icon.jsx';
 import NumberInput from './NumberInput.jsx';
 
 const KIND_LABEL = {
-  crypto: { buy: 'Compra', sell: 'Venta' },
+  crypto: { buy: 'Compra', sell: 'Venta', swap: 'Permuta' },
   stock: { buy: 'Compra', sell: 'Venta', income: 'Dividendo', split: 'Desdoblamiento' },
   realestate: { buy: 'Compra', cost: 'Gasto / reforma', income: 'Alquiler', sell: 'Venta' },
   cash: { buy: 'Ingreso', sell: 'Retirada' },
 };
+
+const KIND_ICON = { buy: 'plus', sell: 'upload', swap: 'swap', income: 'income', split: 'chart', cost: 'edit' };
+const symOf = (a) => a?.symbol || a?.name || '?';
 
 function kindsFor(asset, tx) {
   const labels = KIND_LABEL[asset.type];
   let keys;
   if (asset.type === 'realestate') keys = ['cost', 'income', 'sell'];
   else keys = Object.keys(labels);
+  // Una compra o una venta ya apuntada no se convierte en permuta (ni al revés).
+  if (tx) keys = keys.filter((k) => k !== 'swap');
   // La compra inicial de un inmueble solo se edita, no se repite.
   if (tx && !keys.includes(tx.kind)) keys = [tx.kind, ...keys];
   return keys.map((k) => ({ key: k, label: labels[k] }));
 }
 
-function TxModal({ asset, tx, marketPrice, onClose }) {
+// Permuta entre criptos: una venta y una compra enlazadas, en un solo paso.
+function SwapFields({ asset, tx, date, onClose }) {
+  const { data, mutate, notify, privacy } = useBoveda();
+  const showNums = privacy === 'normal';
+  const legs = swapLegs(data.transactions, tx);
+  const cryptos = data.assets.filter((a) => a.type === 'crypto');
+  const free = (id) =>
+    qtyAvailableOn(data.transactions.filter((t) => t.assetId === id && t.id !== legs?.sell.id && t.id !== legs?.buy.id), date);
+  // Desde la ficha de una cripto que aún no tienes, lo normal es que sea la que recibes.
+  const [from, setFrom] = useState(() => {
+    if (legs) return legs.sell.assetId;
+    if (free(asset.id) > 0) return asset.id;
+    return cryptos.find((a) => a.id !== asset.id && free(a.id) > 0)?.id || asset.id;
+  });
+  const [to, setTo] = useState(() => {
+    if (legs) return legs.buy.assetId;
+    if (from !== asset.id) return asset.id;
+    return cryptos.find((a) => a.id !== from)?.id || NEW;
+  });
+  const [qtyFrom, setQtyFrom] = useState(legs ? numToInput(legs.sell.qty) : '');
+  const [qtyTo, setQtyTo] = useState(legs ? numToInput(legs.buy.qty) : '');
+  // null = aún sin tocar: se enseña el valor sugerido.
+  const [value, setValue] = useState(legs ? numToInput(legs.sell.qty * legs.sell.price) : null);
+  const [fee, setFee] = useState(legs?.sell.fee ? numToInput(legs.sell.fee) : '');
+  const [picked, setPicked] = useState(null);
+  const [err, setErr] = useState('');
+  useEffect(() => setErr(''), [date, from, to, qtyFrom, qtyTo, value, fee, picked]);
+
+  const available = free(from);
+  const nFrom = snapQty(parseNum(qtyFrom), available);
+  const nTo = parseNum(qtyTo);
+  const sug = swapValue(data, { from, to: to === NEW ? null : to, date, qtyFrom: nFrom, qtyTo: nTo });
+  const valueStr = value ?? (sug.value != null ? numToInput(sug.value) : '');
+  const nValue = parseNum(valueStr, { money: true });
+  const nFee = fee ? parseNum(fee, { money: true }) : 0;
+  const both = sug.given != null && sug.received != null;
+  const farApart = both && Math.abs(sug.given - sug.received) > 0.25 * Math.max(sug.given, sug.received);
+  const sFrom = symOf(cryptos.find((a) => a.id === from));
+  const sTo = to === NEW ? picked?.symbol || 'la nueva' : symOf(cryptos.find((a) => a.id === to));
+
+  function chooseFrom(id) {
+    if (id === to) setTo(from);
+    setFrom(id);
+  }
+  function save() {
+    let target = to;
+    let created = null;
+    if (to === NEW) {
+      if (!picked) return setErr('Busca y elige la cripto que recibes.');
+      created = { id: crypto.randomUUID(), type: 'crypto', name: picked.name, symbol: picked.symbol, cgId: picked.cgId };
+      target = created.id;
+    }
+    if (!date) return setErr('Falta la fecha.');
+    if (date > todayStr()) return setErr('La fecha no puede ser futura.');
+    if (nFrom > available + 1e-9) return setErr(`En esa fecha solo tienes ${fmtQty(available)} ${sFrom}: no puedes entregar más.`);
+    const plan = planSaveSwap(
+      data,
+      { id: tx?.id, from, to: target, date, qtyFrom: nFrom, qtyTo: nTo, value: nValue, fee: nFee },
+      created
+    );
+    if (plan.error) return setErr(plan.error);
+    mutate((d) => {
+      if (created) d.assets.push(created);
+      d.transactions = plan.transactions;
+      return d;
+    });
+    notify(legs ? 'Permuta actualizada' : 'Permuta guardada', { kind: 'ok' });
+    onClose();
+  }
+
+  return (
+    <>
+      {!legs && (
+        <div className="explain">
+          Para Hacienda, cambiar una cripto por otra es <strong>vender la primera y comprar la segunda</strong>, aunque no
+          pases por euros. Lo que hayas ganado con la que entregas cuenta en la renta de ese año.
+        </div>
+      )}
+      <fieldset className="swap-side">
+        <legend>Entregas</legend>
+        <div className="swap-row">
+          <select aria-label="Cripto que entregas" value={from} onChange={(e) => chooseFrom(e.target.value)}>
+            {cryptos.map((a) => (
+              <option key={a.id} value={a.id}>
+                {symOf(a)}
+              </option>
+            ))}
+          </select>
+          <NumberInput value={qtyFrom} onChange={setQtyFrom} placeholder="Cantidad" aria-label="Cantidad que entregas" />
+        </div>
+        {showNums && (
+          <span className="field-hint">
+            Tienes {fmtQty(available)} en esa fecha.{' '}
+            {available > 0 && (
+              <button type="button" className="btn-text" onClick={() => setQtyFrom(numToInput(available))}>
+                Entregar todo
+              </button>
+            )}
+          </span>
+        )}
+      </fieldset>
+      <fieldset className="swap-side">
+        <legend>Recibes</legend>
+        <div className="swap-row">
+          <select aria-label="Cripto que recibes" value={to} onChange={(e) => setTo(e.target.value)}>
+            {cryptos
+              .filter((a) => a.id !== from)
+              .map((a) => (
+                <option key={a.id} value={a.id}>
+                  {symOf(a)}
+                </option>
+              ))}
+            <option value={NEW}>Otra…</option>
+          </select>
+          <NumberInput value={qtyTo} onChange={setQtyTo} placeholder="Cantidad" aria-label="Cantidad que recibes" />
+        </div>
+        {to === NEW && (
+          <NewCrypto
+            picked={picked}
+            onPick={(r) => {
+              // Si ya está en la bóveda, se usa esa ficha en vez de crear otra igual.
+              const same = r && cryptos.find((a) => a.cgId === r.cgId);
+              if (same && same.id !== from) setTo(same.id);
+              else if (same) setErr(`${r.symbol} es la que entregas: elige otra.`);
+              else setPicked(r);
+            }}
+          />
+        )}
+      </fieldset>
+      <div className="field-pair">
+        <label>
+          Valor (€)
+          <NumberInput value={valueStr} onChange={setValue} placeholder="0" />
+        </label>
+        <label>
+          Comisión (€)
+          <NumberInput value={fee} onChange={setFee} placeholder="0" />
+        </label>
+      </div>
+      <span className="field-hint swap-hint">
+        {both && showNums && (
+          <>
+            Al precio de ese día, entregas {fmtPrice(sug.given)} y recibes {fmtPrice(sug.received)}. Hacienda toma el mayor.{' '}
+          </>
+        )}
+        {!both && sug.value != null && <>Valor calculado con el precio de ese día. </>}
+        {sug.value == null && nFrom > 0 && nTo > 0 && <>No tengo los precios de ese día: pon tú el valor en euros. </>}
+        {value != null && sug.value != null && Math.abs(nValue - sug.value) > 0.005 && (
+          <button type="button" className="btn-text" onClick={() => setValue(null)}>
+            Usar {showNums ? fmtPrice(sug.value) : 'el sugerido'}
+          </button>
+        )}
+        {farApart && <span className="swap-warn">Son cifras muy distintas: revisa las cantidades. </span>}
+        Si te cobraron la comisión en cripto, ponla en euros.
+      </span>
+      {nFrom > 0 && nTo > 0 && nValue > nFee && nFee >= 0 && showNums && (
+        <div className="op-total">
+          Vendes{' '}
+          <strong>
+            {fmtQty(nFrom)} {sFrom}
+          </strong>{' '}
+          por <strong>{fmtPrice(nValue - nFee)}</strong>
+          {nFee > 0 && ' (comisión descontada)'} y compras{' '}
+          <strong>
+            {fmtQty(nTo)} {sTo}
+          </strong>{' '}
+          por lo mismo. El dinero que has aportado no cambia.
+        </div>
+      )}
+      {err && <div className="form-err">{err}</div>}
+      <button className="btn btn-primary" onClick={save}>
+        {legs ? 'Guardar cambios' : 'Guardar permuta'}
+      </button>
+    </>
+  );
+}
+
+const NEW = '__new';
+
+// Buscador para recibir una cripto que aún no está en la bóveda.
+function NewCrypto({ picked, onPick }) {
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState([]);
+  const [state, setState] = useState('idle'); // idle | loading | empty | error
+  const seq = useRef(0);
+  useEffect(() => {
+    const q = query.trim();
+    const mine = ++seq.current;
+    if (q.length < 2) {
+      setResults([]);
+      setState('idle');
+      return;
+    }
+    const timer = setTimeout(async () => {
+      setState('loading');
+      try {
+        const r = await searchCrypto(q);
+        if (mine !== seq.current) return;
+        setResults(r.slice(0, 5));
+        setState(r.length ? 'idle' : 'empty');
+      } catch {
+        if (mine === seq.current) setState('error');
+      }
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  if (picked) {
+    return (
+      <div className="picked-row swap-new">
+        <strong>{picked.symbol}</strong> <span className="search-name">{picked.name}</span>
+        <button type="button" className="btn-text" onClick={() => onPick(null)}>
+          Cambiar
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="swap-new">
+      <input placeholder="Busca: solana, cardano…" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Buscar la cripto que recibes" />
+      {state === 'loading' && <div className="muted">Buscando…</div>}
+      {state === 'empty' && <div className="muted">Sin resultados.</div>}
+      {state === 'error' && <div className="form-err">No se pudo buscar: comprueba la conexión.</div>}
+      {results.map((r) => (
+        <button type="button" key={r.cgId} className="search-row" onClick={() => onPick(r)}>
+          <span className="search-sym">{r.symbol}</span>
+          <span className="search-name">{r.name}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function TxModal({ asset, tx, marketPrice, onClose, onDelete }) {
   const { data, mutate, notify, privacy } = useBoveda();
   useModal(onClose);
   const showNums = privacy === 'normal';
   const cur = txCurrency(asset, data.priceCache);
   const editing = !!tx;
-  const kinds = kindsFor(asset, tx);
+  const editSwap = !!swapLegs(data.transactions, tx);
+  const kinds = editSwap ? [{ key: 'swap', label: 'Permuta' }] : kindsFor(asset, tx);
   const isCash = asset.type === 'cash';
   const isRe = asset.type === 'realestate';
   const isMarket = asset.type === 'crypto' || asset.type === 'stock';
 
-  const [kind, setKind] = useState(tx?.kind || kinds[0].key);
+  const [kind, setKind] = useState(editSwap ? 'swap' : tx?.kind || kinds[0].key);
   const [date, setDate] = useState(tx?.date || todayStr());
   const [qty, setQty] = useState(tx && isMarket && tx.kind !== 'split' ? numToInput(tx.qty) : '');
   // Operación nueva en cripto/bolsa: precio de hoy pre-rellenado (editable).
@@ -66,7 +318,12 @@ function TxModal({ asset, tx, marketPrice, onClose }) {
     if (isCash) return numToInput(tx.qty);
     return '';
   });
-  const [withholding, setWithholding] = useState(tx?.withholding ? numToInput(tx.withholding) : '');
+  // Retención: en un dividendo, la española y la extranjera van aparte. En un alquiler
+  // solo hay una (la española).
+  const oldWh = withholdingSplit(tx?.kind === 'income' ? tx : {}, asset);
+  const [whEs, setWhEs] = useState(oldWh.es ? numToInput(oldWh.es) : '');
+  const [whForeign, setWhForeign] = useState(oldWh.foreign ? numToInput(oldWh.foreign) : '');
+  const [treaty, setTreaty] = useState(numToInput(treatyPct(tx || {})));
   const [splitFrom, setSplitFrom] = useState(tx?.kind === 'split' ? numToInput(tx.splitFrom) : '1');
   const [splitTo, setSplitTo] = useState(tx?.kind === 'split' ? numToInput(tx.splitTo) : '');
   const accounts = data.assets.filter(
@@ -75,19 +332,29 @@ function TxModal({ asset, tx, marketPrice, onClose }) {
   const [cashTo, setCashTo] = useState(editing ? tx.cashTo || '' : accounts[0]?.id || '');
   const [err, setErr] = useState('');
   // Un error se refiere a lo que había escrito: al cambiar los datos, se retira.
-  useEffect(() => setErr(''), [kind, date, qty, price, fee, amount, withholding, cashTo, splitFrom, splitTo]);
+  useEffect(() => setErr(''), [kind, date, qty, price, fee, amount, whEs, whForeign, treaty, cashTo, splitFrom, splitTo]);
 
   const assetTxs = data.transactions.filter((t) => t.assetId === asset.id);
   const available = qtyAvailableOn(assetTxs, date, tx?.id);
   const usesCash = !isCash && (kind === 'sell' || kind === 'income');
+  // Si no cambia el día, se respeta el tipo de cambio que ya tenía la operación.
   const fxDay =
-    cur === 'EUR' ? 1 : data.fxCache?.[fxBase(cur).code]?.daily?.length ? fxAt(data.fxCache, cur, date) : null;
+    cur === 'EUR'
+      ? 1
+      : tx?.fxRate > 0 && tx.date === date
+        ? tx.fxRate
+        : data.fxCache?.[fxBase(cur).code]?.daily?.length
+          ? fxAt(data.fxCache, cur, date)
+          : null;
 
-  const nQty = parseNum(qty);
+  const nQty = kind === 'sell' ? snapQty(parseNum(qty), available) : parseNum(qty);
   const nPrice = parseNum(price, { money: true });
   const nFee = fee ? parseNum(fee, { money: true }) : 0;
   const nAmount = parseNum(amount, { money: true });
-  const nWh = withholding ? parseNum(withholding, { money: true }) : 0;
+  const nEs = whEs ? parseNum(whEs, { money: true }) : 0;
+  const nForeign = whForeign && !isRe ? parseNum(whForeign, { money: true }) : 0;
+  const nWh = nEs + nForeign;
+  const nTreaty = parseNum(treaty);
   const nFrom = parseNum(splitFrom);
   const nTo = parseNum(splitTo);
   const splitOk = nFrom > 0 && nTo > 0 && nFrom !== nTo;
@@ -128,6 +395,8 @@ function TxModal({ asset, tx, marketPrice, onClose }) {
     let t;
     const base = { ...(tx || {}), id: tx?.id || crypto.randomUUID(), assetId: asset.id, kind, date };
     delete base.withholding;
+    delete base.withholdingEs;
+    delete base.treatyPct;
     delete base.fxRate;
     delete base.splitFrom;
     delete base.splitTo;
@@ -155,8 +424,12 @@ function TxModal({ asset, tx, marketPrice, onClose }) {
       t = { ...base, qty: 1, price: nPrice, fee: nFee };
     } else if (kind === 'income') {
       if (!(nAmount > 0)) return setErr('Importe no válido.');
-      if (!(nWh >= 0) || nWh > nAmount) return setErr('La retención no puede ser mayor que el importe.');
-      t = { ...base, qty: nAmount, price: 1, fee: 0, ...(nWh > 0 ? { withholding: nWh } : {}) };
+      if (!(nEs >= 0) || !(nForeign >= 0) || nWh > nAmount) return setErr('Lo retenido no puede ser mayor que el importe.');
+      if (nForeign > 0 && !(nTreaty >= 0 && nTreaty <= 100)) return setErr('El límite del convenio es un porcentaje entre 0 y 100.');
+      t = { ...base, qty: nAmount, price: 1, fee: 0 };
+      if (nWh > 0) t.withholding = nWh;
+      if (nWh > 0 && !isRe) t.withholdingEs = nEs;
+      if (nForeign > 0 && nTreaty !== TREATY_PCT) t.treatyPct = nTreaty;
     } else if (kind === 'cost') {
       if (!(nAmount > 0)) return setErr('Importe no válido.');
       t = { ...base, qty: 1, price: nAmount, fee: 0 };
@@ -194,7 +467,7 @@ function TxModal({ asset, tx, marketPrice, onClose }) {
     <div className="modal-back" onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal" role="dialog" aria-modal="true" aria-label={editing ? 'Editar operación' : 'Nueva operación'}>
         <div className="modal-head">
-          <h2>{editing ? 'Editar operación' : 'Nueva operación'}</h2>
+          <h2>{editSwap ? 'Editar permuta' : editing ? 'Editar operación' : 'Nueva operación'}</h2>
           <button className="btn-icon" aria-label="Cerrar" onClick={onClose}>
             <Icon name="close" />
           </button>
@@ -218,6 +491,8 @@ function TxModal({ asset, tx, marketPrice, onClose }) {
             Fecha
             <input type="date" value={date} max={todayStr()} onChange={(e) => setDate(e.target.value)} />
           </label>
+
+          {kind === 'swap' && <SwapFields asset={asset} tx={tx} date={date} onClose={onClose} />}
 
           {isMarket && (kind === 'buy' || kind === 'sell') && (
             <>
@@ -306,12 +581,46 @@ function TxModal({ asset, tx, marketPrice, onClose }) {
               )}
             </label>
           )}
-          {kind === 'income' && (
+          {kind === 'income' && isRe && (
             <label>
-              Retención (opcional)
-              <NumberInput value={withholding} onChange={setWithholding} placeholder="0" />
-              <span className="field-hint">Lo que te quitaron en origen; cuenta para el informe de la renta.</span>
+              Retención (€, opcional)
+              <NumberInput value={whEs} onChange={setWhEs} placeholder="0" />
+              <span className="field-hint">Si tu inquilino es una empresa y te retiene parte. Cuenta para el informe de la renta.</span>
             </label>
+          )}
+          {kind === 'income' && !isRe && (
+            <>
+              <div className="field-pair">
+                <label>
+                  Retenido fuera ({curLabel})
+                  <NumberInput value={whForeign} onChange={setWhForeign} placeholder="0" />
+                </label>
+                <label>
+                  Retenido en España ({curLabel})
+                  <NumberInput value={whEs} onChange={setWhEs} placeholder="0" />
+                </label>
+              </div>
+              {oldWh.assumed && (
+                <div className="inline-note wh-note">
+                  <Icon name="info" size={14} /> Aquí solo había una retención. La he puesto como{' '}
+                  {oldWh.es ? 'española, porque la empresa es española' : 'extranjera, porque la empresa no parece española'}:
+                  corrígela si no es así. Al guardar queda confirmada.
+                </div>
+              )}
+              <span className="field-hint swap-hint">
+                Fuera: lo que se queda el país de la empresa. En España: lo que retiene tu banco o bróker si es español. En la
+                renta van en sitios distintos.
+              </span>
+              {nForeign > 0 && (
+                <label>
+                  Límite del convenio
+                  <NumberInput value={treaty} onChange={setTreaty} suffix="%" />
+                  <span className="field-hint">
+                    En general el 15 %, también con Estados Unidos. Es lo máximo que podrás deducir de lo retenido fuera.
+                  </span>
+                </label>
+              )}
+            </>
           )}
 
           {usesCash && (
@@ -347,10 +656,25 @@ function TxModal({ asset, tx, marketPrice, onClose }) {
               real, revisa los datos.
             </div>
           )}
-          {err && <div className="form-err">{err}</div>}
-          <button className="btn btn-primary" onClick={save}>
-            {editing ? 'Guardar cambios' : 'Guardar'}
-          </button>
+          {kind !== 'swap' && (
+            <>
+              {err && <div className="form-err">{err}</div>}
+              <button className="btn btn-primary" onClick={save}>
+                {editing ? 'Guardar cambios' : 'Guardar'}
+              </button>
+            </>
+          )}
+          {editing && (
+            <button
+              className="btn btn-danger"
+              onClick={() => {
+                onClose();
+                onDelete(tx);
+              }}
+            >
+              <Icon name="trash" size={17} /> {editSwap ? 'Borrar permuta (en las dos fichas)' : 'Borrar operación'}
+            </button>
+          )}
         </div>
       </div>
     </div>
@@ -414,10 +738,28 @@ function Stat({ label, children, cls = '', sub }) {
   );
 }
 
+const OPS_SHOWN = 8;
+
+// Detalle de una operación: si no cabe, se parte entre datos y no por la mitad de uno.
+function Meta({ parts }) {
+  const list = parts.filter(Boolean);
+  return (
+    <span className="op-meta">
+      {list.map((p, i) => (
+        <span key={i} className="op-seg">
+          {p}
+          {i < list.length - 1 && ' · '}
+        </span>
+      ))}
+    </span>
+  );
+}
+
 export default function AssetDetail({ assetId, onBack }) {
   const { data, positions, privacy, mutate, notify, forgetPrices } = useBoveda();
   const [range, setRange] = useState('1y');
   const [modal, setModal] = useState(null); // {type:'tx', tx?} | {type:'val'}
+  const [allOps, setAllOps] = useState(false);
 
   const pos = positions.find((p) => p.asset.id === assetId);
   const asset = pos?.asset;
@@ -457,12 +799,8 @@ export default function AssetDetail({ assetId, onBack }) {
       d.transactions = d.transactions.filter((x) => !removed.some((r) => r.id === x.id));
       return d;
     });
-    notify('Operación borrada', {
-      undo: () =>
-        mutate((d) => {
-          for (const r of removed) if (!d.transactions.some((x) => x.id === r.id)) d.transactions.push(r);
-          return d;
-        }),
+    notify(swapLegs(data.transactions, t) ? 'Permuta borrada en las dos fichas' : 'Operación borrada', {
+      undo: () => mutate((d) => plan.undo(d)),
     });
   }
   function delValuation(v) {
@@ -480,27 +818,57 @@ export default function AssetDetail({ assetId, onBack }) {
     });
   }
   function delAsset() {
-    if (!window.confirm(`¿Eliminar ${asset.name} con todas sus operaciones?`)) return;
     const plan = planDeleteAsset(data, assetId);
     if (!plan) return;
+    let msg = `¿Eliminar ${asset.name} con todas sus operaciones?`;
+    if (plan.keptSwaps.length) {
+      const names = [...new Set(plan.keptSwaps.map((k) => symOf(k.asset)))].join(', ');
+      msg += `\n\nHay permutas con ${names}: allí se quedan como compras o ventas normales, por el mismo valor. Las ventas de ${symOf(asset)} dejarán de salir en el informe para la renta.`;
+    }
+    if (!window.confirm(msg)) return;
     mutate((d) => plan.apply(d));
     forgetPrices(assetId);
     notify(`${asset.name} eliminado`, { undo: () => mutate((d) => plan.undo(d)) });
     onBack();
   }
 
-  function txDetail(t) {
-    if (!show) return '•••';
+  // Qué se enseña de cada operación: título, importe a la derecha y detalle debajo.
+  function opView(t) {
     const cur = pos.cur;
-    if (t.kind === 'income') {
+    const p = (v) => fmtPrice(v, cur);
+    const legs = swapLegs(data.transactions, t);
+    const fee = t.fee > 0 ? (isRe ? `gastos ${p(t.fee)}` : `comisión ${p(t.fee)}`) : null;
+    const v = { title: labels[t.kind] || t.kind, icon: KIND_ICON[t.kind] || 'info', amount: null, detail: [] };
+    if (legs) {
+      const other = legs.sell.id === t.id ? legs.buy : legs.sell;
+      const sym = symOf(data.assets.find((a) => a.id === other.assetId));
+      v.icon = 'swap';
+      v.title = t.kind === 'sell' ? `Permuta a ${sym}` : `Permuta desde ${sym}`;
+      v.amount = p(t.kind === 'sell' ? t.qty * t.price - (t.fee || 0) : t.qty * t.price);
+      v.detail =
+        t.kind === 'sell'
+          ? [`${fmtQty(t.qty)} ${symOf(asset)} por ${fmtQty(other.qty)} ${sym}`, fee]
+          : [`${fmtQty(t.qty)} ${symOf(asset)} por ${fmtQty(other.qty)} ${sym}`];
+    } else if (t.kind === 'income') {
       const g = incomeGross(t);
-      return `${fmtPrice(g, cur)}${t.withholding ? ` · ret. ${fmtPrice(t.withholding, cur)}` : ''}`;
+      const wh = withholdingSplit(t, asset);
+      v.amount = `+${p(g - wh.es - wh.foreign)}`;
+      if (wh.es || wh.foreign) {
+        v.detail = [`bruto ${p(g)}`, wh.foreign ? `fuera ${p(wh.foreign)}` : null, wh.es ? `${isRe ? 'retención' : 'España'} ${p(wh.es)}` : null];
+        v.review = wh.assumed;
+      }
+    } else if (t.kind === 'cost') v.amount = p(t.qty * t.price);
+    else if (t.kind === 'split') v.amount = `${fmtQty(t.splitFrom)} → ${fmtQty(t.splitTo)}`;
+    else if (isCash) v.amount = `${t.kind === 'sell' ? '−' : '+'}${p(t.qty)}`;
+    else {
+      v.amount = p(t.kind === 'sell' ? t.qty * t.price - (t.fee || 0) : t.qty * t.price + (t.fee || 0));
+      v.detail = isRe ? [fee] : [`${fmtQty(t.qty)} × ${p(t.price)}`, fee];
     }
-    if (t.kind === 'cost') return fmtPrice(t.qty * t.price, cur);
-    if (t.kind === 'split') return `${fmtQty(t.splitFrom)} → ${fmtQty(t.splitTo)} acciones`;
-    if (isCash) return fmtPrice(t.qty, cur);
-    if (isRe) return `${fmtPrice(t.price, cur)}${t.fee ? ` · gastos ${fmtPrice(t.fee, cur)}` : ''}`;
-    return `${fmtQty(t.qty)} × ${fmtPrice(t.price, cur)}${t.fee ? ` · com. ${fmtPrice(t.fee, cur)}` : ''}`;
+    if (!show) {
+      v.amount = '•••';
+      v.detail = [];
+    }
+    return v;
   }
   function txLink(t) {
     if (t.linkedTo) {
@@ -571,6 +939,7 @@ export default function AssetDetail({ assetId, onBack }) {
               >
                 {fmtPrice(pos.price, pos.priceCur)}
               </Stat>
+              <Stat label="Te ha costado">{money(pos.costEur, privacy)}</Stat>
             </>
           )}
           {isRe && !pos.closed && (
@@ -578,8 +947,10 @@ export default function AssetDetail({ assetId, onBack }) {
               {money(pos.costEur, privacy)}
             </Stat>
           )}
+        </div>
+        <div className="stats-grid stats-gain">
           {!isCash && Math.abs(pos.realizedEur ?? 0) > 0.005 && (
-            <Stat label="Ganancia realizada" cls={pos.realizedEur >= 0 ? 'up' : 'down'} sub="De lo ya vendido">
+            <Stat label="Ganado en ventas" cls={pos.realizedEur >= 0 ? 'up' : 'down'} sub="De lo que ya vendiste">
               {show ? moneySigned(pos.realizedEur, privacy) : '•••'}
             </Stat>
           )}
@@ -619,7 +990,7 @@ export default function AssetDetail({ assetId, onBack }) {
         <CandleChart candles={candles} markers={show ? markers : undefined} privacy={privacy} height={240} fitKey={range} />
         <div className="chart-foot">
           <div className="chart-legend">
-            {isMarket && show && `C = compra · V = venta${txs.some((t) => t.kind === 'split') ? ' · D = desdoblamiento' : ''}`}
+            {isMarket && show && `C = compra · V = venta${txs.some((t) => t.swapTx) ? ' · P = permuta' : ''}${txs.some((t) => t.kind === 'split') ? ' · D = desdoblamiento' : ''}`}
           </div>
           <RangePicker value={range} onChange={setRange} />
         </div>
@@ -645,15 +1016,12 @@ export default function AssetDetail({ assetId, onBack }) {
             </div>
           )}
           {vals.map((v) => (
-            <div key={v.id} className="tx-row">
-              <span className="tx-date">{fmtDate(v.date)}</span>
-              <span className="tx-desc">Valoración</span>
-              <span className="tx-amount">{money(v.value, privacy)}</span>
-              <span className="tx-actions">
-                <button className="btn-icon sm danger" aria-label="Borrar valoración" onClick={() => delValuation(v)}>
-                  <Icon name="trash" size={16} />
-                </button>
-              </span>
+            <div key={v.id} className="val-row">
+              <span className="op-meta">{fmtDate(v.date)}</span>
+              <span className="op-amount">{money(v.value, privacy)}</span>
+              <button className="btn-icon sm danger" aria-label={`Borrar valoración del ${fmtDate(v.date)}`} onClick={() => delValuation(v)}>
+                <Icon name="trash" size={16} />
+              </button>
             </div>
           ))}
           {!vals.length && <div className="muted">Sin valoraciones: se usa el precio de compra.</div>}
@@ -662,36 +1030,47 @@ export default function AssetDetail({ assetId, onBack }) {
 
       <section className="card">
         <div className="card-title">Operaciones</div>
-        {txs.map((t) => {
-          const link = txLink(t);
-          const tone = t.kind === 'sell' ? 'down' : t.kind === 'cost' || t.kind === 'split' ? '' : 'up';
-          return (
-            <div key={t.id} className="tx-row">
-              <span className="tx-date">{fmtDate(t.date)}</span>
-              <span className="tx-main">
-                <span className={`tx-desc ${tone}`}>{labels[t.kind] || t.kind}</span>
-                {link && <span className="tx-link">{link}</span>}
-              </span>
-              <span className="tx-amount">{txDetail(t)}</span>
-              <span className="tx-actions">
-                {t.linkedTo ? (
-                  <span className="tx-locked" title="Se gestiona desde la operación de origen">
-                    <Icon name="lock" size={14} />
+        <ul className="ops">
+          {(allOps ? txs : txs.slice(0, OPS_SHOWN)).map((t) => {
+            const v = opView(t);
+            const link = txLink(t);
+            const body = (
+              <>
+                <span className={`op-icon op-${v.icon}`}>
+                  <Icon name={v.icon} size={17} />
+                </span>
+                <span className="op-main">
+                  <span className="op-top">
+                    <span className="op-title">{v.title}</span>
+                    <span className="op-amount">{v.amount}</span>
                   </span>
+                  <Meta parts={[fmtDate(t.date), ...v.detail]} />
+                  {link && <span className="op-meta">{link}</span>}
+                  {v.review && <span className="op-review">Comprueba de qué país es la retención</span>}
+                </span>
+                <Icon name={t.linkedTo ? 'lock' : 'chevron'} size={15} className="op-end" />
+              </>
+            );
+            return (
+              <li key={t.id}>
+                {t.linkedTo ? (
+                  <div className="op" title="Se cambia desde la operación de origen">
+                    {body}
+                  </div>
                 ) : (
-                  <>
-                    <button className="btn-icon sm" aria-label="Editar operación" onClick={() => setModal({ type: 'tx', tx: t })}>
-                      <Icon name="edit" size={16} />
-                    </button>
-                    <button className="btn-icon sm danger" aria-label="Borrar operación" onClick={() => delTx(t)}>
-                      <Icon name="trash" size={16} />
-                    </button>
-                  </>
+                  <button className="op" aria-haspopup="dialog" title="Editar o borrar" onClick={() => setModal({ type: 'tx', tx: t })}>
+                    {body}
+                  </button>
                 )}
-              </span>
-            </div>
-          );
-        })}
+              </li>
+            );
+          })}
+        </ul>
+        {txs.length > OPS_SHOWN && (
+          <button className="btn-text ops-more" onClick={() => setAllOps((x) => !x)}>
+            {allOps ? 'Ver menos' : `Ver las ${txs.length} operaciones`}
+          </button>
+        )}
         {!txs.length && <div className="muted">Sin operaciones.</div>}
       </section>
 
@@ -705,6 +1084,7 @@ export default function AssetDetail({ assetId, onBack }) {
           tx={modal.tx}
           marketPrice={pos.priceCur === pos.cur ? pos.price : null}
           onClose={() => setModal(null)}
+          onDelete={delTx}
         />
       )}
       {modal?.type === 'val' && <ValuationModal asset={asset} onClose={() => setModal(null)} />}

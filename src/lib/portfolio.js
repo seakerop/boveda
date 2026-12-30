@@ -15,6 +15,7 @@ import {
   returnStats,
   sortTxs,
   splitFactor,
+  swapLegs,
   txCurrency,
   txFlowEur,
   txFx,
@@ -37,8 +38,10 @@ const byDate = (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
 // interpolación lineal entre valoraciones, última valoración hacia delante. Los
 // gastos (reformas) posteriores a la última valoración se suman a ella hasta que
 // haya una valoración nueva: si no, una reforma aparecería como una pérdida.
-function manualValue(vals, date, costSoFar, costs = [], startDate = null) {
-  if (!vals.length) return costSoFar;
+function manualValue(allVals, date, costSoFar, costs = [], startDate = null) {
+  if (!allVals.length) return costSoFar;
+  // Dos valoraciones del mismo día: vale la última que se apuntó (es la corrección).
+  const vals = allVals.filter((v, i) => allVals[i + 1]?.date !== v.date);
   if (date < vals[0].date) {
     // Entre la compra y la primera valoración, la revalorización se reparte de
     // forma lineal: el piso no vale "a coste" hasta el día de la tasación y de
@@ -83,6 +86,7 @@ export function computePositions(data, quotes, today = todayStr()) {
     const L = newLedger();
     const flows = [];
     let missingFx = false;
+    const order = new Map(data.transactions.map((t, i) => [t.id, i]));
     for (const t of txs) {
       // Sin ningún tipo de cambio la cantidad sigue contando; los euros quedan
       // como desconocidos (NaN → null) en vez de inventarse.
@@ -93,7 +97,8 @@ export function computePositions(data, quotes, today = todayStr()) {
       const flow = txFlowEur(t, f);
       // NaN (sin cambio de divisa) se conserva a propósito: así las estadísticas
       // saben que están incompletas en vez de calcularse sin ese flujo.
-      if (flow !== 0) flows.push({ date: t.date, amount: flow });
+      // seq: orden de entrada, para casar los flujos del mismo día de varios activos.
+      if (flow !== 0) flows.push({ date: t.date, amount: flow, seq: order.get(t.id) });
     }
     const fin = (v) => (Number.isFinite(v) ? v : null);
 
@@ -170,7 +175,9 @@ export function computePositions(data, quotes, today = todayStr()) {
 export function portfolioSummary(positions, today = todayStr()) {
   const inv = positions.filter((p) => INVEST_TYPES.includes(p.asset.type));
   const sum = (f) => inv.reduce((s, p) => s + (f(p) ?? 0), 0);
-  const flows = inv.flatMap((p) => p.flows);
+  // Del mismo día, en el orden en que se apuntaron: si vendes uno y compras otro (o
+  // permutas), ese dinero no se cuenta como si hubieras puesto el doble.
+  const flows = inv.flatMap((p) => p.flows).sort((a, b) => (a.seq ?? Infinity) - (b.seq ?? Infinity) || 0);
   const complete = inv.every((p) => p.totalGainEur != null) && flows.every((f) => Number.isFinite(f.amount));
   return {
     value: sum((p) => p.valueEur),
@@ -249,6 +256,9 @@ export function buildDailySeries(data, end = todayStr()) {
     });
   const loanCtx = { euribor: euriborMap(data.euriborCache) };
   const perDebt = (data.debts || []).map((debt) => ({
+    // La hipoteca de un piso no existe antes que el piso: sin esto, el neto de los años
+    // anteriores a comprarlo salía hundido por una deuda que aún no tenías.
+    from: txsAll.find((t) => t.assetId === debt.linkedAssetId && t.kind === 'buy')?.date || '',
     rows: buildSchedule(debt, data.debtEvents || [], null, loanCtx),
     i: 0,
     balance: debt.principal,
@@ -318,7 +328,7 @@ export function buildDailySeries(data, end = todayStr()) {
         pd.balance = pd.rows[pd.i].balance;
         pd.i++;
       }
-      row.debt += pd.balance;
+      if (date >= pd.from) row.debt += pd.balance;
     }
     row.total = row.crypto + row.stock + row.realestate + row.cash;
     row.net = row.total - row.debt;
@@ -388,6 +398,35 @@ export function assetDailyEurPairs(data, assetId) {
   return out;
 }
 
+// Precio en euros de un activo en una fecha, según los datos guardados. Null si no hay
+// un precio de ese día o de los 7 anteriores (mejor no sugerir nada que uno viejo).
+export function priceEurOn(data, assetId, date) {
+  const cache = data.priceCache?.[assetId];
+  if (!cache?.daily?.length) return null;
+  const from = addDays(date, -7);
+  let hit = null;
+  for (const [d, p] of cache.daily) {
+    if (d > date) break;
+    if (d >= from) hit = [d, p];
+  }
+  const fx = hit && fxAt(data.fxCache, cache.currency, hit[0]);
+  return hit && hit[1] > 0 && fx > 0 ? hit[1] * fx : null;
+}
+
+// Valor en euros que se sugiere para una permuta. Hacienda toma el mayor entre lo que
+// vale lo entregado y lo que vale lo recibido (art. 37.1.h LIRPF); aquí, a precio de
+// cierre de ese día. Con una sola de las dos cifras, esa.
+export function swapValue(data, { from, to, date, qtyFrom, qtyTo }) {
+  const val = (id, q) => {
+    const p = id && q > 0 ? priceEurOn(data, id, date) : null;
+    return p == null ? null : p * q;
+  };
+  const given = val(from, qtyFrom);
+  const received = val(to, qtyTo);
+  const best = Math.max(given ?? 0, received ?? 0);
+  return { given, received, value: best > 0 ? Math.round(best * 100) / 100 : null };
+}
+
 export function txMarkers(data, assetId) {
   const mark = (t) => {
     if (t.kind === 'split') {
@@ -398,7 +437,7 @@ export function txMarkers(data, assetId) {
       position: t.kind === 'buy' ? 'belowBar' : 'aboveBar',
       color: t.kind === 'buy' ? '#34c77b' : '#f06b6b',
       shape: t.kind === 'buy' ? 'arrowUp' : 'arrowDown',
-      text: t.kind === 'buy' ? 'C' : 'V',
+      text: swapLegs(data.transactions, t) ? 'P' : t.kind === 'buy' ? 'C' : 'V',
     };
   };
   return sortTxs(data.transactions.filter((t) => t.assetId === assetId && ['buy', 'sell', 'split'].includes(t.kind))).map(mark);

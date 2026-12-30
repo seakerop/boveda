@@ -33,9 +33,14 @@ export function demoVault() {
       { id: 't8', assetId: 'eth', kind: 'buy', date: '2024-08-19', qty: 1.5, price: 2400, fee: 3 },
       { id: 't9', assetId: 'sol', kind: 'sell', date: '2025-01-20', qty: 25, price: 235, fee: 2, cashTx: 't10', cashTo: 'ahorro' },
       { id: 't10', assetId: 'ahorro', kind: 'buy', date: '2025-01-20', qty: 5873, price: 1, fee: 0, linkedTo: 't9' },
-      { id: 't11', assetId: 'aapl', kind: 'income', date: '2025-05-15', qty: 3.12, price: 1, withholding: 0.47, fee: 0, fxRate: 0.8915 },
+      { id: 't11', assetId: 'aapl', kind: 'income', date: '2025-05-15', qty: 3.12, price: 1, withholding: 0.47, withholdingEs: 0, fee: 0, fxRate: 0.8915 },
       { id: 't12', assetId: 'btc', kind: 'buy', date: '2025-04-07', qty: 0.05, price: 71000, fee: 3 },
       { id: 't13', assetId: 'sp500', kind: 'buy', date: '2025-09-01', qty: 6, price: 634.5, fee: 2 },
+      // Permuta: 0,5 ETH que valían 1.924 € (3 € de comisión) por 0,01957 BTC.
+      { id: 't14', assetId: 'eth', kind: 'sell', date: '2025-09-15', qty: 0.5, price: 3848, fee: 3, swapTx: 't15' },
+      { id: 't15', assetId: 'btc', kind: 'buy', date: '2025-09-15', qty: 0.01957, price: 1921 / 0.01957, fee: 0, swapTx: 't14' },
+      // Dividendo con doble retención: 15 % en EE. UU. y 19 % del resto en España.
+      { id: 't16', assetId: 'aapl', kind: 'income', date: '2025-11-13', qty: 3.12, price: 1, withholding: 0.97, withholdingEs: 0.5, fee: 0, fxRate: 0.8607 },
     ],
     valuations: [{ id: 'v1', assetId: 'piso', date: '2026-09-15', value: 268000 }],
     debts: [

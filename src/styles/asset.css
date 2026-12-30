@@ -1,1 +1,103 @@
 /* ---------- Fichas de activo e informe para la renta ---------- */
+.detail .detail-title { margin: 0; }
+.detail .stat-label { letter-spacing: 0.05em; }
+
+/* Cifras: arriba lo que tienes, debajo lo que has ganado. */
+.stats-gain { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border); }
+.stats-gain:empty { display: none; }
+.stats-grid:empty + .stats-gain { margin-top: 0; padding-top: 0; border-top: none; }
+
+@media (max-width: 480px) { .detail-actions .btn { padding: 12px 10px; font-size: 14px; } }
+
+/* Lista de operaciones: icono, título con importe a la derecha y el detalle debajo. */
+.ops { list-style: none; margin: 0 -8px; padding: 0; }
+.ops li + li { border-top: 1px solid var(--border); }
+.op {
+  width: 100%; display: flex; align-items: flex-start; justify-content: flex-start; gap: 12px;
+  padding: 12px 8px; text-align: left; border-radius: 10px;
+}
+button.op { transition: background 0.15s; }
+button.op:hover { background: var(--surface-2); }
+.op-icon {
+  width: 34px; height: 34px; border-radius: 11px; flex: 0 0 auto;
+  display: flex; align-items: center; justify-content: center;
+  color: var(--ink-2); background: var(--surface-3);
+}
+.op-swap { color: var(--accent); background: var(--accent-soft); }
+.op-income { color: var(--good); background: var(--good-soft); }
+.op-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.op-top { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap; }
+.op-title { font-weight: 600; font-size: 14.5px; }
+.op-amount { font-weight: 600; font-size: 14.5px; font-variant-numeric: tabular-nums; white-space: nowrap; margin-left: auto; }
+.op-meta { font-size: 12.5px; line-height: 1.45; color: var(--muted); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.op-seg { display: inline-block; white-space: pre; max-width: 100%; }
+.op-review { font-size: 12.5px; color: var(--warn); }
+.op-end { color: var(--muted); margin-top: 10px; }
+.ops-more { width: 100%; padding: 12px 0 2px; }
+
+.val-row { display: flex; align-items: center; gap: 10px; padding: 6px 0; }
+.val-row + .val-row { border-top: 1px solid var(--border); }
+
+
+/* Permuta */
+.swap-side { border: 1px solid var(--border); border-radius: 14px; margin: 0; padding: 8px 12px 12px; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.swap-side legend { padding: 0 6px; margin-left: -6px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.swap-row { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1fr); gap: 8px; }
+.swap-new { display: flex; gap: 6px; margin-top: 2px; }
+.swap-new:not(.picked-row) { flex-direction: column; }
+.swap-hint { display: block; margin-top: -8px; line-height: 1.5; }
+.swap-warn { color: var(--warn); }
+.wh-note { align-items: flex-start; margin: 0; line-height: 1.5; }
+.wh-note .icon { margin-top: 2px; }
+
+/* Informe para la renta */
+.rep-head { padding: 4px 0 14px; }
+.rep-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.rep-export { flex: 0 0 auto; }
+.rep-none { margin: 0; }
+.rep-hero { padding-bottom: 12px; }
+.rep-line { display: flex; justify-content: space-between; align-items: baseline; gap: 14px; padding: 9px 0; font-size: 14px; color: var(--ink-2); }
+.rep-hero + .rep-line, .rep-line + .rep-line { border-top: 1px solid var(--border); }
+.rep-line small { display: block; font-size: 12.5px; color: var(--muted); }
+.rep-line strong { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--ink); white-space: nowrap; }
+.rep-line strong.up { color: var(--good); }
+.rep-line strong.down { color: var(--bad); }
+.rep-strong { padding-top: 0; }
+.rep-strong strong { font-size: 17px; }
+.rep-sub { margin-left: 2px; padding-left: 14px; border-left: 2px solid var(--border-strong); }
+.rep-warn { align-items: flex-start; margin: 12px 0 0; line-height: 1.5; }
+.rep-warn .icon { margin-top: 2px; }
+.rep-bar + .rep-warn { margin: 0 4px 14px; }
+.rep-row { padding: 12px 0; display: flex; flex-direction: column; gap: 3px; }
+.rep-row + .rep-row { border-top: 1px solid var(--border); }
+.card-title + .rep-row { padding-top: 0; }
+.rep-row:last-child { padding-bottom: 0; }
+.rep-pair { display: flex; flex-wrap: wrap; gap: 0 14px; font-size: 12.5px; color: var(--muted); }
+.rep-pair strong { font-weight: 600; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.rep-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.rep-tag { font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: 7px; color: #8db7f5; background: var(--accent-soft); }
+.rep-tag-warn { color: var(--warn); background: var(--warn-soft); }
+.rep-note { margin: 2px 0 0; font-size: 12.5px; color: var(--ink-2); }
+
+.rep-helps .card-title { margin-bottom: 4px; }
+.rep-help { border-bottom: 1px solid var(--border); }
+.rep-help summary {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 13px 0; font-size: 14.5px; font-weight: 550; cursor: pointer; list-style: none;
+}
+.rep-help summary::-webkit-details-marker { display: none; }
+.rep-help summary .icon { color: var(--muted); transition: transform 0.2s; }
+.rep-help[open] summary .icon { transform: rotate(90deg); }
+.rep-help-body { padding: 0 24px 14px 0; font-size: 13.5px; line-height: 1.55; color: var(--ink-2); }
+.rep-help-body p { margin: 0 0 8px; }
+.rep-help-body p:last-child { margin-bottom: 0; }
+.rep-help-body strong { color: var(--ink); }
+.rep-foot { margin: 14px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--muted); }
+
+/* Móviles estrechos (340 px): dos columnas de cifras y los plazos en una sola fila. */
+.detail .stats-grid { grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); }
+.detail .field-pair { align-items: end; }
+@media (max-width: 370px) {
+  .detail .range-picker { flex-wrap: nowrap; }
+  .detail .range-picker .seg { padding: 7px 7px; }
+}
