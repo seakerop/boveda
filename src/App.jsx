@@ -1,11 +1,13 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useBoveda } from './lib/store.jsx';
+import { createNav, HOME } from './lib/nav.js';
 import LockScreen, { BrandMark } from './components/LockScreen.jsx';
 import { vaultAnimEnabled } from './components/VaultDoor.jsx';
 import Dashboard from './components/Dashboard.jsx';
 import AddAsset from './components/AddAsset.jsx';
 import Tour from './components/Tour.jsx';
 import Icon from './components/Icon.jsx';
+import useMedia from './components/useMedia.js';
 
 // Las pantallas que no son el panel se bajan aparte: el panel abre antes y el
 // service worker ya las tiene guardadas para cuando no hay conexión.
@@ -38,7 +40,7 @@ function Toasts() {
   return (
     <div className="toasts" role="status" aria-live="polite">
       {toasts.map((t) => (
-        <div key={t.id} className={`toast toast-${t.kind}`}>
+        <div key={t.id} className={`toast toast-${t.kind}`} role={t.kind === 'error' ? 'alert' : undefined}>
           <span className="toast-icon">
             <Icon name={t.kind === 'error' ? 'alert' : t.kind === 'ok' ? 'check' : 'info'} size={16} />
           </span>
@@ -63,11 +65,41 @@ function Toasts() {
   );
 }
 
+// Hueco mientras se baja una pantalla: aparece solo si tarda (nav.css).
+function ViewLoading() {
+  return (
+    <div className="view-loading" role="status" aria-label="Cargando">
+      <span className="skel" style={{ width: '45%', height: 26 }} />
+      <span className="skel" style={{ height: 150 }} />
+      <span className="skel" style={{ height: 230 }} />
+    </div>
+  );
+}
+
 export default function App() {
   const { stage, bootError, privacy, cyclePrivacy, lock, refreshing, doRefresh, data, mutate, demo } = useBoveda();
-  const [view, setView] = useState({ name: 'dashboard' });
-  const [adding, setAdding] = useState(false);
+  const [view, setView] = useState(HOME);
+  const [adding, setAdding] = useState(null); // null | { type } del alta que está abierta
   const [tourAgain, setTourAgain] = useState(false);
+  const wide = useMedia('(min-width: 860px)'); // navegación arriba en vez de abajo
+  const mainRef = useRef(null);
+  const scrollGoal = useRef(0); // a qué altura se abre la pantalla que entra
+  const panelMemo = useRef({}); // pestaña, periodo… del panel, para encontrarlo igual al volver
+  const closeOverlay = useRef(null);
+  const [nav] = useState(() =>
+    createNav({
+      history: window.history,
+      getScroll: () => window.scrollY,
+      modalOpen: () => !!document.querySelector('.modal-back'),
+      // useModal cierra con Escape: sirve para los modales de cualquier pantalla.
+      closeModal: () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })),
+      onChange: (entry, info) => {
+        if (info.closedOverlay) closeOverlay.current?.();
+        scrollGoal.current = entry.scroll || 0;
+        setView(entry.view);
+      },
+    })
+  );
   // Cómo entra la pantalla de bloqueo: intro la primera vez que se abre la app y
   // la puerta cerrándose cuando se bloquea estando dentro.
   // Se calcula durante el pintado (no en un efecto) para que la pantalla nazca ya
@@ -84,17 +116,67 @@ export default function App() {
   }
 
   useEffect(() => {
-    window.scrollTo(0, 0);
+    window.history.scrollRestoration = 'manual';
+    const onPop = (e) => nav.onPop(e.state);
+    window.addEventListener('popstate', onPop);
+    nav.start();
+    return () => window.removeEventListener('popstate', onPop);
+  }, [nav]);
+
+  // Pantalla nueva: arriba del todo, o donde se dejó si se vuelve a ella. El foco pasa
+  // al contenido solo si se había quedado en un botón que ya no existe.
+  useLayoutEffect(() => {
+    window.scrollTo(0, scrollGoal.current);
+    if (view !== HOME && document.activeElement === document.body) mainRef.current?.focus({ preventScroll: true });
   }, [view]);
 
-  // Al bloquear, la próxima sesión empieza en el panel principal.
+  // Al bloquear, la próxima sesión empieza en el panel principal y el botón Atrás no
+  // encuentra ninguna pantalla de esta.
   useEffect(() => {
-    if (stage !== 'open') {
-      setView({ name: 'dashboard' });
-      setAdding(false);
-      setTourAgain(false);
+    if (stage === 'open') {
+      nav.unlock();
+      return;
     }
-  }, [stage]);
+    nav.lock();
+    scrollGoal.current = 0;
+    panelMemo.current = {};
+    setView(HOME);
+    setAdding(null);
+    setTourAgain(false);
+  }, [stage, nav]);
+
+  // Tutorial: la primera vez que se entra en cada bóveda, o cuando se pide desde Ajustes.
+  const showTour = stage === 'open' && (tourAgain || !!(data && !data.settings.tourDone));
+  const endTour = () => {
+    setTourAgain(false);
+    if (data && !data.settings.tourDone) {
+      mutate((d) => {
+        d.settings.tourDone = true;
+        return d;
+      });
+    }
+  };
+  // El alta y el tutorial ocupan un paso del historial: Atrás los cierra también en el
+  // panel, donde si no se saldría de la app.
+  const overlay = stage === 'open' && (!!adding || showTour);
+  useEffect(() => {
+    if (overlay && !nav.entry.overlay) nav.push(nav.entry.view, true);
+    else if (!overlay && nav.entry.overlay) nav.back();
+  }, [overlay, nav]);
+  closeOverlay.current = () => {
+    if (adding) setAdding(null);
+    else if (showTour) endTour();
+  };
+
+  // Una ficha de algo que ya no existe (borrado, o deshecho su alta): atrás.
+  const gone =
+    stage === 'open' &&
+    data &&
+    ((view.name === 'asset' && !data.assets.some((x) => x.id === view.id)) ||
+      (view.name === 'debt' && !(data.debts || []).some((x) => x.id === view.id)));
+  useEffect(() => {
+    if (gone) nav.back();
+  }, [gone, view, nav]);
 
   if (stage === 'error') {
     return (
@@ -122,17 +204,13 @@ export default function App() {
     return <LockScreen key={stage} entry={lockEntry.current} />;
   }
 
-  const home = () => setView({ name: 'dashboard' });
-  // Tutorial: la primera vez que se entra en cada bóveda, o cuando se pide desde Ajustes.
-  const showTour = tourAgain || (data && !data.settings.tourDone);
-  const endTour = () => {
-    setTourAgain(false);
-    if (!data.settings.tourDone) {
-      mutate((d) => {
-        d.settings.tourDone = true;
-        return d;
-      });
-    }
+  const toTop = () => window.scrollTo({ top: 0, behavior: vaultAnimEnabled() ? 'smooth' : 'auto' });
+  const back = () => nav.back();
+  const home = () => (nav.depth ? nav.home() : toTop());
+  const go = (name, id) => {
+    if (name === 'dashboard') home();
+    else if (view.name === name && view.id === id) toTop();
+    else nav.push(id ? { name, id } : { name });
   };
   const empty = data && !data.assets.length && !(data.debts || []).length;
   const current = TAB_OF[view.name] || view.name;
@@ -141,21 +219,39 @@ export default function App() {
       key={t.name}
       className={`tab ${current === t.name ? 'tab-on' : ''}`}
       aria-current={current === t.name ? 'page' : undefined}
-      onClick={() => setView({ name: t.name })}
+      onClick={() => go(t.name)}
     >
-      <Icon name={t.icon} size={22} />
+      <Icon name={t.icon} size={wide ? 18 : 22} />
       {t.label}
     </button>
   );
+  const addButton = (
+    <button className="tab-add" aria-label="Añadir" title="Añadir" onClick={() => setAdding({ type: null })}>
+      <Icon name="plus" size={wide ? 18 : 26} strokeWidth={2.2} />
+      {wide && <span>Añadir</span>}
+    </button>
+  );
   return (
-    <div className={`app ${vaultAnimEnabled() ? "" : "app-static"}`}>
+    <div className={`app ${vaultAnimEnabled() ? '' : 'app-static'}`} data-view={view.name}>
       <header className="topbar">
-        <button className="brand" onClick={home} aria-label="Ir al inicio">
+        <button className="brand" onClick={home} aria-label="Bóveda, ir al inicio">
           <BrandMark size={26} />
           <span>Bóveda</span>
         </button>
+        {wide && (
+          <nav className="topnav" aria-label="Secciones">
+            {TABS.map(tab)}
+          </nav>
+        )}
         <div className="topbar-actions">
-          <button className="btn-icon" aria-label="Actualizar precios" title="Actualizar precios" onClick={doRefresh} disabled={refreshing}>
+          {wide && addButton}
+          <button
+            className="btn-icon"
+            aria-label={refreshing ? 'Actualizando precios' : 'Actualizar precios'}
+            title="Actualizar precios"
+            onClick={doRefresh}
+            disabled={refreshing}
+          >
             <Icon name="refresh" className={refreshing ? 'spin' : ''} />
           </button>
           <button
@@ -173,55 +269,57 @@ export default function App() {
       </header>
       {demo && (
         <div className="demo-bar" role="status">
-          <span>Cartera de ejemplo con datos ficticios. Los cambios no se guardan.</span>
+          <span>Cartera de ejemplo: no se guarda nada.</span>
           <button className="btn-text" onClick={lock}>
             Salir
           </button>
         </div>
       )}
-      <main>
-        <Suspense fallback={<div className="view-loading" />}>
-          {view.name === 'dashboard' && (
-            <Dashboard
-              onOpenAsset={(id) => setView({ name: 'asset', id })}
-              onOpenDebt={(id) => setView({ name: 'debt', id })}
-              onOpenSettings={() => setView({ name: 'settings' })}
-              onAdd={() => setAdding(true)}
-            />
-          )}
-          {view.name === 'asset' && <AssetDetail key={view.id} assetId={view.id} onBack={home} />}
-          {view.name === 'debt' && <DebtDetail key={view.id} debtId={view.id} onBack={home} />}
-          {view.name === 'settings' && (
-            <Settings
-              onBack={home}
-                onOpenTour={() => setTourAgain(true)}
-              onOpenImport={() => setView({ name: 'import' })}
-            />
-          )}
-          {view.name === 'tax' && <TaxReport />}
-          {view.name === 'plan' && (
-            <Plan onOpenAsset={(id) => setView({ name: 'asset', id })} onOpenSettings={() => setView({ name: 'settings' })} />
-          )}
-          {view.name === 'import' && <ImportCsv onBack={() => setView({ name: 'settings' })} />}
-        </Suspense>
+      <main ref={mainRef} tabIndex={-1}>
+        {/* La clave hace que cada pantalla entre con su transición. */}
+        <div className="view" key={view.name + (view.id || '')}>
+          <Suspense fallback={<ViewLoading />}>
+            {view.name === 'dashboard' && (
+              <Dashboard
+                memo={panelMemo}
+                onOpenAsset={(id) => go('asset', id)}
+                onOpenDebt={(id) => go('debt', id)}
+                onOpenSettings={() => go('settings')}
+                onOpenImport={() => go('import')}
+                onAdd={(type = null) => setAdding({ type })}
+              />
+            )}
+            {view.name === 'asset' && <AssetDetail assetId={view.id} onBack={back} />}
+            {view.name === 'debt' && <DebtDetail debtId={view.id} onBack={back} />}
+            {view.name === 'settings' && (
+              <Settings onBack={back} onOpenTour={() => setTourAgain(true)} onOpenImport={() => go('import')} />
+            )}
+            {view.name === 'tax' && <TaxReport />}
+            {view.name === 'plan' && (
+              <Plan onOpenAsset={(id) => go('asset', id)} onOpenSettings={() => go('settings')} />
+            )}
+            {view.name === 'import' && <ImportCsv onBack={back} />}
+          </Suspense>
+        </div>
       </main>
-      <nav className="tabbar" aria-label="Secciones">
-        {TABS.slice(0, 2).map(tab)}
-        <button className="tab-add" aria-label="Añadir" title="Añadir" onClick={() => setAdding(true)}>
-          <Icon name="plus" size={26} strokeWidth={2.2} />
-        </button>
-        {TABS.slice(2).map(tab)}
-      </nav>
-      {adding && <AddAsset onClose={() => setAdding(false)} />}
+      {!wide && (
+        <nav className="tabbar" aria-label="Secciones">
+          {TABS.slice(0, 2).map(tab)}
+          {addButton}
+          {TABS.slice(2).map(tab)}
+        </nav>
+      )}
+      {adding && <AddAsset initialType={adding.type} onClose={() => setAdding(null)} />}
       {showTour && !adding && (
         <Tour
           onDone={endTour}
           onAddFirst={
             empty
               ? () => {
+                  // El alta ocupa el sitio del tutorial, con el panel debajo.
                   endTour();
-                  home();
-                  setAdding(true);
+                  if (view.name !== 'dashboard') nav.replace(HOME);
+                  setAdding({ type: null });
                 }
               : null
           }

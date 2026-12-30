@@ -1,12 +1,6 @@
 // Iconos de trazo (24×24, currentColor). Dibujados a mano para no depender de
 // ninguna librería ni CDN: la CSP solo deja cargar recursos del propio dominio.
 const P = {
-  home: (
-    <>
-      <path d="M4 10.5 12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19z" />
-      <path d="M9.5 20.5v-6h5v6" />
-    </>
-  ),
   compass: (
     <>
       <circle cx="12" cy="12" r="8.5" />
@@ -19,12 +13,6 @@ const P = {
       <path d="m14.5 5 3.5 3.5-3.5 3.5" />
       <path d="M20 15.5H6" />
       <path d="M9.5 12 6 15.5 9.5 19" />
-    </>
-  ),
-  calendar: (
-    <>
-      <rect x="4" y="5.5" width="16" height="15" rx="2.5" />
-      <path d="M4 10h16M8.5 3.5v4M15.5 3.5v4" />
     </>
   ),
   upload: (
@@ -187,6 +175,13 @@ const P = {
       <path d="M10 20v-5.5h4V20" />
     </>
   ),
+  candles: (
+    <>
+      <path d="M7.5 4v3M7.5 15v4M16.5 5v4M16.5 17v3" />
+      <rect x="5" y="7" width="5" height="8" rx="1" />
+      <rect x="14" y="9" width="5" height="8" rx="1" />
+    </>
+  ),
   wallet: (
     <>
       <path d="M19 7V5.5A1.5 1.5 0 0 0 17.5 4H6a2.5 2.5 0 0 0 0 5h13a1.5 1.5 0 0 1 1.5 1.5V18a2 2 0 0 1-2 2H6a2.5 2.5 0 0 1-2.5-2.5v-11" />
@@ -229,19 +224,18 @@ export default function Icon({ name, size = 20, className = '', strokeWidth = 1.
   );
 }
 
-// Avatar de activo: iniciales sobre el color de su segmento.
+// Avatar de activo sobre el color de su segmento: el ticker en cripto y bolsa; en
+// pisos y cuentas, un icono (las iniciales de "Cuenta de ahorro" no dicen nada).
+const MANUAL_ICON = { realestate: 'home', cash: 'wallet' };
+
 export function AssetAvatar({ asset, color, size = 36 }) {
-  const clean = (s) => s.replace(/[^A-Za-z0-9ÁÉÍÓÚÑáéíóúñ]/g, '');
-  let label;
-  if (asset.type === 'crypto' || asset.type === 'stock') {
-    // Ticker sin el sufijo de mercado (TEF.MC → TEF); hasta 4 letras.
-    label = clean((asset.symbol || asset.name || '?').split('.')[0]).slice(0, 4);
-  } else {
-    // Nombres propios ("Piso Jesuitas", "Cuenta ING"): iniciales.
-    const words = (asset.name || '?').split(/\s+/).map(clean).filter(Boolean);
-    label = words.length > 1 ? words[0][0] + words[1][0] : (words[0] || '?').slice(0, 2);
-  }
-  label = label.toUpperCase();
+  const icon = MANUAL_ICON[asset.type];
+  // Ticker sin el sufijo de mercado (TEF.MC → TEF); hasta 4 letras.
+  const label = (asset.symbol || asset.name || '?')
+    .split('.')[0]
+    .replace(/[^A-Za-z0-9ÁÉÍÓÚÑáéíóúñ]/g, '')
+    .slice(0, 4)
+    .toUpperCase();
   return (
     <span
       className="avatar"
@@ -249,11 +243,11 @@ export function AssetAvatar({ asset, color, size = 36 }) {
         width: size,
         height: size,
         '--seg': color,
-        fontSize: size * (label.length >= 4 ? 0.25 : label.length === 3 ? 0.29 : 0.36),
+        fontSize: size * (label.length >= 4 ? 0.26 : label.length === 3 ? 0.3 : 0.36),
       }}
       aria-hidden="true"
     >
-      {label || '?'}
+      {icon ? <Icon name={icon} size={Math.round(size * 0.5)} /> : label || '?'}
     </span>
   );
 }
