@@ -1,19 +1,87 @@
-import { useState } from 'react';
-import { useBoveda } from '../lib/store.jsx';
+import { useEffect, useState } from 'react';
+import { canShareFiles, useBoveda } from '../lib/store.jsx';
+import { folderSupported } from '../lib/db.js';
 import { SEGMENTS } from '../lib/portfolio.js';
-import { fmtAgo, fmtDate } from '../lib/dates.js';
+import { AEAT_720, AEAT_721, fmtAgo } from '../lib/dates.js';
 import { numToInput, parseNum } from '../lib/format.js';
 import Icon from './Icon.jsx';
 import NumberInput from './NumberInput.jsx';
 import PasswordMeter, { pwStrength } from './PasswordMeter.jsx';
 import { setVaultAnimPref, vaultAnimEnabled } from './VaultDoor.jsx';
 
-function PwForm({ label, onSubmit, danger, okMsg = '✓ Hecho' }) {
+// ---------- piezas ----------
+
+function Group({ title, danger, children }) {
+  return (
+    <section className={`set-group ${danger ? 'set-danger' : ''}`}>
+      <h2>{title}</h2>
+      <div className="set-card">{children}</div>
+    </section>
+  );
+}
+
+function RowText({ icon, title, sub }) {
+  return (
+    <>
+      <span className="set-icon">
+        <Icon name={icon} size={18} />
+      </span>
+      <span className="set-text">
+        <strong>{title}</strong>
+        {sub && <small>{sub}</small>}
+      </span>
+    </>
+  );
+}
+
+// Fila que se despliega con el detalle dentro.
+function Fold({ icon, title, sub, children }) {
+  return (
+    <details className="set-fold">
+      <summary className="set-row">
+        <RowText icon={icon} title={title} sub={sub} />
+        <Icon name="chevron" size={16} className="set-chev" />
+      </summary>
+      <div className="set-body">{children}</div>
+    </details>
+  );
+}
+
+function LinkRow({ icon, title, sub, onClick }) {
+  return (
+    <button className="set-row" onClick={onClick}>
+      <RowText icon={icon} title={title} sub={sub} />
+      <Icon name="chevron" size={16} className="set-chev" />
+    </button>
+  );
+}
+
+function SwitchRow({ icon, title, sub, ...input }) {
+  return (
+    <label className="set-row">
+      <RowText icon={icon} title={title} sub={sub} />
+      <input type="checkbox" className="switch" {...input} />
+    </label>
+  );
+}
+
+function Msg({ text }) {
+  if (!text) return null;
+  const ok = text.startsWith('✓');
+  return (
+    <div className={ok ? 'form-ok' : 'form-err'} role="status">
+      {ok ? text.slice(2) : text}
+    </div>
+  );
+}
+
+function PwForm({ label, onSubmit, okMsg }) {
   const [pw, setPw] = useState('');
   const [pw2, setPw2] = useState('');
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
-  async function go() {
+  async function go(e) {
+    e.preventDefault();
     setMsg('');
     if (pw.length < 8) return setMsg('Mínimo 8 caracteres.');
     if (pw !== pw2) return setMsg('No coinciden.');
@@ -26,26 +94,152 @@ function PwForm({ label, onSubmit, danger, okMsg = '✓ Hecho' }) {
       setMsg(okMsg);
       setPw('');
       setPw2('');
-    } catch (e) {
-      setMsg(String(e.message || e));
+    } catch (e2) {
+      setMsg(String(e2.message || e2));
     } finally {
       setBusy(false);
     }
   }
   return (
-    <div className="form-block">
+    <form className="set-form" onSubmit={go}>
       <input type="password" placeholder="Nueva contraseña" aria-label="Nueva contraseña" value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="new-password" />
       <PasswordMeter password={pw} />
       <input type="password" placeholder="Repítela" aria-label="Repite la contraseña" value={pw2} onChange={(e) => setPw2(e.target.value)} autoComplete="new-password" />
-      {msg && <div className={msg.startsWith('✓') ? 'form-ok' : 'form-err'}>{msg}</div>}
-      <button className={`btn ${danger ? 'btn-danger' : 'btn-primary'}`} disabled={busy} onClick={go}>
+      <Msg text={msg} />
+      <button className="btn btn-primary" disabled={busy || !pw} type="submit">
         {busy ? 'Cifrando…' : label}
       </button>
-    </div>
+    </form>
   );
 }
 
-function BioCard() {
+// ---------- copias ----------
+
+const COPY_TEXT = {
+  paused: 'En pausa: el navegador pide permiso otra vez',
+  lost: 'No se encuentra la carpeta',
+  error: 'No se ha podido escribir en la carpeta',
+  saving: 'Guardando…',
+};
+
+function Backups() {
+  const { data, exportBackup, copyState, copyNow, chooseCopyFolder, stopCopies, notify } = useBoveda();
+  const [busy, setBusy] = useState(false);
+  const [persisted, setPersisted] = useState(true);
+  useEffect(() => {
+    navigator.storage?.persisted?.().then(setPersisted, () => {});
+  }, []);
+  const s = data.settings;
+  const auto = s.autoCopy;
+  const share = canShareFiles();
+  const last = [s.lastBackupAt, auto?.at].filter(Boolean).sort().pop();
+  const bad = auto && ['paused', 'lost', 'error'].includes(copyState);
+
+  async function run(fn) {
+    setBusy(true);
+    try {
+      await fn();
+    } catch (e) {
+      notify(String(e.message || e), { kind: 'error', ms: 7000 });
+    } finally {
+      setBusy(false);
+    }
+  }
+  const backup = (opts) =>
+    run(async () => {
+      const r = await exportBackup(opts);
+      if (r.ok) notify(r.shared ? 'Backup compartido' : 'Backup descargado', { kind: 'ok' });
+    });
+  const copy = (fn) =>
+    run(async () => {
+      const r = await fn();
+      if (r.ok) notify('Copia guardada en tu carpeta', { kind: 'ok' });
+    });
+
+  return (
+    <Group title="Copias">
+      <div className="set-block">
+        <div className="set-status">
+          <span className={`set-icon ${last ? 'is-ok' : 'is-warn'}`}>
+            <Icon name={last ? 'shield' : 'alert'} size={18} />
+          </span>
+          <span className="set-text">
+            <strong>{last ? `Última copia: ${fmtAgo(last)}` : 'Aún no hay ninguna copia'}</strong>
+            <small>Tus datos solo están en este dispositivo. La copia va cifrada con tu contraseña.</small>
+          </span>
+        </div>
+        <div className="set-actions">
+          <button className="btn btn-primary" onClick={() => backup()} disabled={busy}>
+            <Icon name="share" size={18} /> {share ? 'Compartir backup' : 'Descargar backup'}
+          </button>
+          {share && (
+            <button className="btn" onClick={() => backup({ download: true })} disabled={busy}>
+              Descargar
+            </button>
+          )}
+        </div>
+      </div>
+
+      {folderSupported() ? (
+        <div className="set-block">
+          <div className="set-status">
+            <span className={`set-icon ${bad ? 'is-warn' : auto ? 'is-ok' : ''}`}>
+              <Icon name="folder" size={18} />
+            </span>
+            <span className="set-text">
+              <strong>Copia automática</strong>
+              <small>
+                {!auto
+                  ? 'Elige una carpeta y la app guardará allí una copia cifrada cuando cambies algo. Mejor una que se sincronice (OneDrive, Drive…).'
+                  : COPY_TEXT[copyState] ||
+                    `En la carpeta «${auto.name}»${auto.at ? `, última ${fmtAgo(auto.at)}` : ''}`}
+              </small>
+            </span>
+          </div>
+          <div className="set-actions">
+            {!auto || copyState === 'lost' ? (
+              <button className="btn" disabled={busy} onClick={() => copy(chooseCopyFolder)}>
+                Elegir carpeta
+              </button>
+            ) : (
+              <button className={`btn ${bad ? 'btn-primary' : ''}`} disabled={busy} onClick={() => copy(() => copyNow({ ask: true }))}>
+                {copyState === 'paused' ? 'Reanudar' : 'Copiar ahora'}
+              </button>
+            )}
+            {auto && copyState !== 'lost' && (
+              <button className="btn-text" disabled={busy} onClick={() => copy(chooseCopyFolder)}>
+                Cambiar carpeta
+              </button>
+            )}
+            {auto && (
+              <button className="btn-text muted-btn" disabled={busy} onClick={() => run(stopCopies)}>
+                Dejar de copiar
+              </button>
+            )}
+          </div>
+          {auto && (
+            <p className="set-note">
+              Una copia por día con cambios: las 7 últimas y una de cada mes durante un año. Solo se retiran archivos creados
+              por la app.
+            </p>
+          )}
+        </div>
+      ) : (
+        <p className="set-note set-pad">
+          Este navegador no deja guardar copias solas en una carpeta. La app te avisará cada 30 días para que hagas una.
+        </p>
+      )}
+      <p className="set-note set-pad">
+        Para recuperar una copia: bloquea la app y toca «Restaurar un backup».
+        {!persisted && ' Este navegador puede borrar los datos de la app si se queda sin espacio: no te quedes sin copia.'}
+      </p>
+    </Group>
+  );
+}
+
+// ---------- seguridad ----------
+
+function Bio() {
   const { bioState, bioOn, enableBio, disableBio } = useBoveda();
   const [pw, setPw] = useState('');
   const [msg, setMsg] = useState('');
@@ -80,19 +274,14 @@ function BioCard() {
     );
   }
 
+  if (!bioState.avail) return <p>Este dispositivo o navegador no permite usar la huella o la cara en webs.</p>;
   return (
-    <section className="card">
-      <div className="card-title">
-        <Icon name="fingerprint" size={16} /> Desbloqueo con huella
-      </div>
-      {!bioState.avail ? (
-        <p className="muted">Este dispositivo o navegador no soporta huella o Face ID para webs.</p>
-      ) : bioOn ? (
+    <>
+      {bioOn ? (
         <>
-          <p className="muted">
-            Activado en este dispositivo. Tu contraseña sigue funcionando siempre, y cada 14 días se pide igualmente, de
-            recordatorio para que no se te olvide. Recuerda: cualquier método de desbloqueo del dispositivo (huella, cara o
-            su PIN) abre la bóveda.
+          <p>
+            Cualquier desbloqueo del dispositivo (huella, cara o su PIN) abre la bóveda. Tu contraseña sigue valiendo, y se
+            pide cada 14 días para que no se te olvide.
           </p>
           <button
             className="btn"
@@ -100,7 +289,7 @@ function BioCard() {
             onClick={() =>
               run(
                 disableBio,
-                '✓ Desactivado. La entrada "Bóveda" puede seguir saliendo en los ajustes de tu sistema: es inofensiva y puedes borrarla desde ahí.'
+                '✓ Desactivada. La entrada «Bóveda» puede seguir en los ajustes de tu sistema: puedes borrarla desde ahí.'
               )
             }
           >
@@ -109,36 +298,108 @@ function BioCard() {
         </>
       ) : (
         <>
-          <p className="muted">
-            Desbloquea sin teclear la contraseña usando la verificación de tu dispositivo. Ojo: vale cualquier método del
-            sistema — huella, cara o el PIN del equipo —, así que con esto activo la bóveda es tan fuerte como tu bloqueo de
-            pantalla. No se guarda nada biométrico, se activa por dispositivo y bóveda, y la contraseña sigue funcionando
-            siempre (cada 14 días se pide igualmente, para que no se olvide). Al activar, el sistema te pedirá la
-            verificación dos veces seguidas: es normal.
+          <p>
+            Vale cualquier desbloqueo del dispositivo, también su PIN: con esto, la bóveda es tan fuerte como tu bloqueo de
+            pantalla. La contraseña sigue valiendo y se pide cada 14 días. El sistema te pedirá la huella dos veces seguidas.
           </p>
-          <p className="muted">
-            Si usas la cartera señuelo en serio, piénsatelo: la huella crea una passkey visible en el sistema y deja marcada
-            qué bóveda la tiene.
+          <p>
+            Si usas la cartera señuelo en serio, piénsatelo: queda una clave «Bóveda» a la vista en el sistema y se nota qué
+            bóveda la tiene.
           </p>
-          <input
-            type="password"
-            placeholder="Tu contraseña maestra"
-            value={pw}
-            onChange={(e) => setPw(e.target.value)}
-            aria-label="Contraseña maestra para activar la huella"
-            autoComplete="current-password"
-          />
-          <button className="btn btn-primary" disabled={busy} onClick={activate}>
-            {busy ? 'Esperando al sensor…' : 'Activar en este dispositivo'}
-          </button>
+          <form
+            className="set-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              activate();
+            }}
+          >
+            <input
+              type="password"
+              placeholder="Tu contraseña maestra"
+              value={pw}
+              onChange={(e) => setPw(e.target.value)}
+              aria-label="Contraseña maestra para activar la huella"
+              autoComplete="current-password"
+            />
+            <button className="btn btn-primary" disabled={busy} type="submit">
+              {busy ? 'Esperando al sensor…' : 'Activar en este dispositivo'}
+            </button>
+          </form>
         </>
       )}
-      {msg && <div className={msg.startsWith('✓') ? 'form-ok' : 'form-err'}>{msg}</div>}
-    </section>
+      <Msg text={msg} />
+    </>
   );
 }
 
-function TargetsCard() {
+const LOCK_MINUTES = [1, 2, 5, 10, 15, 30, 60];
+
+function Security() {
+  const { data, mutate, bioOn, changePassword, createDecoy } = useBoveda();
+  const s = data.settings;
+  const [vaultAnim, setVaultAnim] = useState(vaultAnimEnabled);
+  const reducedMotion = !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  const minutes = [...new Set([...LOCK_MINUTES, s.autoLockMin])].filter((m) => m > 0).sort((a, b) => a - b);
+  const set = (k, v) =>
+    mutate((d) => {
+      d.settings[k] = v;
+      return d;
+    });
+  return (
+    <Group title="Seguridad">
+      <label className="set-row">
+        <RowText icon="lock" title="Bloqueo automático" sub={s.autoLockMin ? 'Tras un rato sin usarla' : 'La app no se bloquea sola'} />
+        <select value={s.autoLockMin} onChange={(e) => set('autoLockMin', Number(e.target.value))}>
+          {minutes.map((m) => (
+            <option key={m} value={m}>
+              {m} min
+            </option>
+          ))}
+          <option value={0}>Nunca</option>
+        </select>
+      </label>
+      <SwitchRow
+        icon="eyeOff"
+        title="Bloquear al salir"
+        sub="Si pasas a otra app más de 20 segundos"
+        checked={s.lockOnHide}
+        onChange={(e) => set('lockOnHide', e.target.checked)}
+      />
+      <Fold icon="fingerprint" title="Huella o cara" sub={bioOn ? 'Activada en este dispositivo' : 'Entrar sin escribir la contraseña'}>
+        <Bio />
+      </Fold>
+      <Fold icon="edit" title="Cambiar contraseña" sub="La que abre esta bóveda">
+        <p>
+          La bóveda se vuelve a cifrar con la nueva. Las copias de antes se siguen abriendo con la antigua. Si usabas la
+          huella, habrá que activarla otra vez.
+        </p>
+        <PwForm label="Cambiar contraseña" onSubmit={changePassword} okMsg="✓ Contraseña cambiada" />
+      </Fold>
+      <Fold icon="wallet" title="Cartera señuelo" sub="Otra bóveda, por si te obligan a abrir la app">
+        <p>
+          Se abre con su propia contraseña y es independiente. Rellénala con datos modestos. Si activas la copia automática,
+          usa una carpeta distinta para cada bóveda.
+        </p>
+        <PwForm label="Crear señuelo" onSubmit={createDecoy} okMsg="✓ Creada. Bloquea la app y entra con su contraseña para rellenarla." />
+      </Fold>
+      <SwitchRow
+        icon="shield"
+        title="Animación de la caja fuerte"
+        sub={reducedMotion ? 'Tu sistema pide reducir el movimiento' : 'Al abrir y al bloquear'}
+        checked={vaultAnim}
+        disabled={reducedMotion}
+        onChange={(e) => {
+          setVaultAnimPref(e.target.checked);
+          setVaultAnim(e.target.checked);
+        }}
+      />
+    </Group>
+  );
+}
+
+// ---------- tu cartera ----------
+
+function Targets() {
   const { data, mutate, notify } = useBoveda();
   const current = data.settings.targets || null;
   const [vals, setVals] = useState(() =>
@@ -168,14 +429,8 @@ function TargetsCard() {
   }
 
   return (
-    <section className="card">
-      <div className="card-title">
-        <Icon name="target" size={16} /> Reparto objetivo
-      </div>
-      <p className="muted">
-        Cuánto quieres tener en cada tipo de activo. En Distribución verás cuánto te desvías de cada objetivo, para saber
-        dónde poner el próximo euro.
-      </p>
+    <>
+      <p>Cuánto quieres tener de cada cosa. En Inicio verás cuánto te desvías.</p>
       <div className="targets-grid">
         {SEGMENTS.map((s) => (
           <label key={s.key} className="target-field">
@@ -196,7 +451,7 @@ function TargetsCard() {
         Suma: {numToInput(Math.round(sum * 10) / 10)} %
       </div>
       {err && <div className="form-err">{err}</div>}
-      <div className="btn-row">
+      <div className="set-actions">
         <button className="btn btn-primary" onClick={save}>
           Guardar objetivo
         </button>
@@ -206,197 +461,135 @@ function TargetsCard() {
           </button>
         )}
       </div>
-    </section>
+    </>
   );
 }
 
-export default function Settings({ onBack, onOpenTour, onOpenImport }) {
-  const { data, mutate, changePassword, createDecoy, exportBackup, wipeVault, lock, notify, demo } = useBoveda();
-  const [confirmWipe, setConfirmWipe] = useState('');
-  const reducedMotion = (() => {
-    try {
-      return !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    } catch {
-      return false;
-    }
-  })();
-  const [vaultAnim, setVaultAnim] = useState(() => vaultAnimEnabled());
-  const [lockDraft, setLockDraft] = useState(String(data.settings.autoLockMin));
+const ABROAD = [
+  ['securities', 'Acciones, fondos o seguros', 'En un bróker o banco extranjero'],
+  ['accounts', 'Cuentas', 'En un banco o bróker extranjero'],
+  ['crypto', 'Criptomonedas', 'En una plataforma extranjera. Las de tu propia cartera no cuentan'],
+  ['realestate', 'Inmuebles', 'Fuera de España'],
+];
+const NOTHING = { accounts: false, securities: false, realestate: false, crypto: false };
 
-  async function doWipe() {
+function Abroad() {
+  const { data, mutate } = useBoveda();
+  const abroad = data.settings.abroad;
+  const set = (v) =>
+    mutate((d) => {
+      d.settings.abroad = v;
+      return d;
+    });
+  return (
+    <>
+      <p>
+        La app no sabe dónde guardas cada cosa. Si marcas algo, de enero a marzo te recordará los modelos 720 y 721 de
+        Hacienda cuando te acerques a su límite: 50.000 € por bloque a 31 de diciembre.
+      </p>
+      <div className="set-inner">
+        {ABROAD.map(([k, title, sub]) => (
+          <label key={k} className="set-check">
+            <span className="set-text">
+              <strong>{title}</strong>
+              <small>{sub}</small>
+            </span>
+            <input type="checkbox" className="switch" checked={!!abroad?.[k]} onChange={(e) => set({ ...NOTHING, ...abroad, [k]: e.target.checked })} />
+          </label>
+        ))}
+      </div>
+      <div className="set-actions">
+        {!abroad && (
+          <button className="btn" onClick={() => set(NOTHING)}>
+            No tengo nada fuera
+          </button>
+        )}
+        <a className="btn-text" href={AEAT_720} target="_blank" rel="noopener noreferrer">
+          Reglas del 720
+        </a>
+        <a className="btn-text" href={AEAT_721} target="_blank" rel="noopener noreferrer">
+          Reglas del 721
+        </a>
+      </div>
+      <p className="set-note">
+        En las cuentas cuenta también el saldo medio del último trimestre, y si sois varios titulares se mira el total. Es un
+        recordatorio: si te toca o no, lo dicen las reglas de la Agencia Tributaria.
+      </p>
+    </>
+  );
+}
+
+function abroadSub(abroad) {
+  if (!abroad) return 'Para recordarte los modelos 720 y 721';
+  const on = ABROAD.filter(([k]) => abroad[k]).map(([, t]) => t.split(/[ ,]/)[0].toLowerCase());
+  return on.length ? `Marcado: ${on.join(', ')}` : 'Nada fuera';
+}
+
+// ---------- borrar ----------
+
+function Wipe() {
+  const { wipeVault, notify } = useBoveda();
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function go(e) {
+    e.preventDefault();
+    setBusy(true);
     try {
       await wipeVault();
-    } catch (e) {
-      notify(String(e.message || e), { kind: 'error' });
+    } catch (e2) {
+      notify(String(e2.message || e2), { kind: 'error' });
+      setBusy(false);
     }
   }
-  const [busyBackup, setBusyBackup] = useState(false);
-  const s = data.settings;
-
-  async function doBackup() {
-    setBusyBackup(true);
-    try {
-      const r = await exportBackup();
-      if (r.ok) notify(r.shared ? 'Backup compartido' : 'Backup descargado', { kind: 'ok' });
-    } catch (e) {
-      notify(String(e.message || e), { kind: 'error' });
-    } finally {
-      setBusyBackup(false);
-    }
-  }
-
   return (
-    <div className="detail settings">
-      <div className="detail-head">
-        <button className="btn-icon" aria-label="Volver" onClick={onBack}>
-          <Icon name="back" />
-        </button>
-        <div className="detail-titles">
-          <div className="detail-title">Ajustes</div>
-        </div>
-      </div>
+    <form className="set-form" onSubmit={go}>
+      <p>Se borra de este dispositivo y no se puede deshacer. Las copias que hayas guardado fuera no se tocan.</p>
+      <input placeholder="Escribe BORRAR para confirmar" aria-label="Escribe BORRAR para confirmar" autoCapitalize="characters" autoComplete="off" value={text} onChange={(e) => setText(e.target.value)} />
+      <button className="btn btn-danger" disabled={busy || text.trim() !== 'BORRAR'} type="submit">
+        Borrar definitivamente
+      </button>
+    </form>
+  );
+}
 
+export default function Settings({ onOpenTour, onOpenImport }) {
+  const { data, demo } = useBoveda();
+  const targets = data.settings.targets;
+  return (
+    <div className="settings">
+      <h1 className="set-title">Ajustes</h1>
       {/* En la cartera de ejemplo no hay bóveda que guardar, proteger ni borrar. */}
-      {!demo && <section className="card">
-        <div className="card-title">
-          <Icon name="shield" size={16} /> Backup
-        </div>
-        <p className="muted">
-          Tus datos solo existen en este dispositivo. El backup sale <strong>cifrado</strong> con tu contraseña: guárdalo
-          donde quieras (Drive, correo, un USB). Se recupera desde la pantalla de bloqueo. Lleva todas tus
-          operaciones; los precios se vuelven a descargar al restaurarlo (de alguna cripto pequeña solo hay
-          histórico del último año).
-        </p>
-        <div className="backup-status">
-          {s.lastBackupAt ? (
-            <>
-              Último backup: <strong>{fmtDate(s.lastBackupAt)}</strong> ({fmtAgo(s.lastBackupAt)})
-            </>
-          ) : (
-            <span className="down">Todavía no has hecho ningún backup.</span>
-          )}
-        </div>
-        <button className="btn btn-primary" onClick={doBackup} disabled={busyBackup}>
-          <Icon name="share" size={18} /> {busyBackup ? 'Preparando…' : 'Hacer backup ahora'}
-        </button>
-      </section>}
-
-      {!demo && <section className="card">
-        <div className="card-title">
-          <Icon name="lock" size={16} /> Bloqueo
-        </div>
-        <label className="setting-row">
-          <span>Bloqueo automático tras (minutos sin usarla, 0 = nunca)</span>
-          <input
-            type="number"
-            min="0"
-            max="120"
-            inputMode="numeric"
-            value={lockDraft}
-            onChange={(e) => {
-              // Solo se guarda un número válido: vaciar el campo para reescribirlo
-              // no debe dejar la app en "no bloquear nunca".
-              setLockDraft(e.target.value);
-              const v = parseInt(e.target.value, 10);
-              if (Number.isFinite(v) && v >= 0 && v <= 120) {
-                mutate((d) => {
-                  d.settings.autoLockMin = v;
-                  return d;
-                });
-              }
-            }}
-            onBlur={() => setLockDraft(String(s.autoLockMin))}
-          />
-        </label>
-        <label className="setting-row">
-          <span>Bloquear al pasar a segundo plano</span>
-          <input
-            type="checkbox"
-            className="switch"
-            checked={s.lockOnHide}
-            onChange={(e) =>
-              mutate((d) => {
-                d.settings.lockOnHide = e.target.checked;
-                return d;
-              })
-            }
-          />
-        </label>
-        <label className="setting-row">
-          <span>
-            Animación de la caja fuerte al abrir
-            {reducedMotion && <small className="setting-hint">Desactivada porque tu sistema pide reducir movimiento.</small>}
-          </span>
-          <input
-            type="checkbox"
-            className="switch"
-            checked={vaultAnim}
-            disabled={reducedMotion}
-            onChange={(e) => {
-              setVaultAnimPref(e.target.checked);
-              setVaultAnim(e.target.checked);
-            }}
-          />
-        </label>
-        <button className="btn" onClick={lock}>
-          Bloquear ahora
-        </button>
-      </section>}
-
-      {!demo && <BioCard />}
-
-      <TargetsCard />
-
-      <section className="card">
-        <button className="link-tile flat" onClick={onOpenImport}>
-          <Icon name="upload" size={18} />
-          <span>
-            <strong>Importar operaciones</strong>
-            <small>Trae el historial de tu broker desde un archivo CSV</small>
-          </span>
-          <Icon name="chevron" size={16} className="link-chev" />
-        </button>
-      </section>
-
-      <section className="card">
-        <button className="link-tile flat" onClick={onOpenTour}>
-          <Icon name="info" size={18} />
-          <span>
-            <strong>Cómo funciona la app</strong>
-            <small>Vuelve a ver el tutorial del principio</small>
-          </span>
-          <Icon name="chevron" size={16} className="link-chev" />
-        </button>
-      </section>
-
-      {!demo && <>
-      <section className="card">
-        <div className="card-title">Cambiar contraseña maestra</div>
-        <p className="muted">
-          Vuelve a cifrar toda la bóveda con la nueva contraseña. Si tenías la huella activada, se desactiva y tendrás que volver a
-          activarla. Los backups anteriores siguen abriéndose con la contraseña antigua.
-        </p>
-        <PwForm label="Cambiar contraseña" onSubmit={changePassword} okMsg="✓ Contraseña cambiada" />
-      </section>
-
-      <section className="card">
-        <div className="card-title">Cartera señuelo</div>
-        <p className="muted">
-          Crea una segunda bóveda con su propia contraseña. Si alguien te obliga a abrir la app, desbloquea con esa
-          contraseña y verá una cartera independiente (rellénala con datos modestos). Usa una contraseña distinta de la real.
-        </p>
-        <PwForm label="Crear señuelo" onSubmit={createDecoy} okMsg="✓ Señuelo creado: bloquea y entra con su contraseña para rellenarlo" />
-      </section>
-
-      <section className="card danger-zone">
-        <div className="card-title">Zona de peligro</div>
-        <p className="muted">Borra esta bóveda de este dispositivo. Sin un backup, es irreversible.</p>
-        <input placeholder='Escribe "BORRAR" para confirmar' aria-label='Escribe BORRAR para confirmar' value={confirmWipe} onChange={(e) => setConfirmWipe(e.target.value)} />
-        <button className="btn btn-danger" disabled={confirmWipe !== 'BORRAR'} onClick={doWipe}>
-          Borrar bóveda definitivamente
-        </button>
-      </section>
-      </>}
+      {!demo && <Backups />}
+      {!demo && <Security />}
+      <Group title="Tu cartera">
+        <Fold
+          icon="target"
+          title="Reparto objetivo"
+          sub={
+            targets
+              ? SEGMENTS.filter((s) => targets[s.key] > 0)
+                  .map((s) => `${s.label} ${numToInput(targets[s.key])} %`)
+                  .join(' · ')
+              : 'Cuánto quieres tener en cada tipo de activo'
+          }
+        >
+          <Targets />
+        </Fold>
+        <Fold icon="bank" title="Bienes fuera de España" sub={abroadSub(data.settings.abroad)}>
+          <Abroad />
+        </Fold>
+        <LinkRow icon="upload" title="Importar operaciones" sub="El historial de tu bróker, desde un CSV" onClick={onOpenImport} />
+      </Group>
+      <Group title="Ayuda">
+        <LinkRow icon="info" title="Cómo funciona la app" sub="Vuelve a ver el tutorial" onClick={onOpenTour} />
+      </Group>
+      {!demo && (
+        <Group title="Zona peligrosa" danger>
+          <Fold icon="trash" title="Borrar esta bóveda" sub="Sin una copia, los datos se pierden">
+            <Wipe />
+          </Fold>
+        </Group>
+      )}
     </div>
   );
 }

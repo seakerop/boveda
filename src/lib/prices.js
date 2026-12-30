@@ -14,8 +14,12 @@ const STALE_MS = 12 * 3600 * 1000;
 
 const msToDate = (ms) => new Date(ms).toISOString().slice(0, 10);
 
+// Con límite de tiempo: una fuente que se queda colgada no puede dejar el refresco
+// de precios esperando para siempre.
+const get = (url) => fetch(url, { signal: AbortSignal.timeout(15000) });
+
 async function getJson(url) {
-  const r = await fetch(url);
+  const r = await get(url);
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   return r.json();
 }
@@ -74,10 +78,21 @@ export async function fetchYahooDaily(symbol) {
 // El histórico completo de crypto sale de Yahoo (pares BTC-EUR / BTC-USD, sin
 // límite temporal); CoinGecko gratuito solo permite 365 días (devuelve 401 con
 // days=max), así que queda como respaldo para monedas sin par en Yahoo.
-async function fetchCryptoHistory(asset) {
+// Las siglas se repiten entre criptos (en Yahoo, TON-USD y ARB-USD son otras
+// monedas): con el precio de CoinGecko delante, un histórico que no se le parece
+// es de otra y no sirve. El margen es amplio porque puede venir en dólares.
+export function sameCoin(cache, priceEur) {
+  const last = cache?.daily?.[cache.daily.length - 1]?.[1];
+  if (!(priceEur > 0) || !(last > 0)) return true;
+  const r = last / priceEur;
+  return r > 0.5 && r < 2;
+}
+
+async function fetchCryptoHistory(asset, priceEur, prev) {
   for (const suffix of ['-EUR', '-USD']) {
     try {
-      return await fetchYahooDaily(`${asset.symbol}${suffix}`);
+      const h = await fetchYahooDaily(`${asset.symbol}${suffix}`);
+      if (sameCoin(h, priceEur)) return h;
     } catch {
       // sin ese par en Yahoo: probar el siguiente
     }
@@ -86,7 +101,31 @@ async function fetchCryptoHistory(asset) {
   const map = new Map();
   for (const [ms, p] of j.prices || []) map.set(msToDate(ms), p);
   if (!map.size) throw new Error('sin histórico');
-  return { fetchedAt: Date.now(), currency: 'EUR', daily: [...map.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)) };
+  const daily = [...map.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1));
+  return keepOlder(prev, { fetchedAt: Date.now(), currency: 'EUR', daily });
+}
+
+// El respaldo solo trae un año: si ya había un histórico más largo, se conserva lo
+// de antes en vez de cambiarlo por uno recortado.
+export function keepOlder(prev, next) {
+  const start = next.daily[0][0];
+  const older = (prev?.daily || []).filter(([d]) => d < start);
+  if (!older.length) return next;
+  // En otra divisa no se pueden mezclar: mejor el largo, aunque le falten días.
+  if (prev.currency !== next.currency) return prev;
+  return { ...next, daily: [...older, ...next.daily] };
+}
+
+// Cierre de la sesión anterior: el último de un día anterior al de la cotización.
+// (chartPreviousClose, con range=5d, es el de antes de esos cinco días.)
+export function previousClose(res) {
+  const off = res.meta?.gmtoffset || 0;
+  const day = (s) => msToDate((s + off) * 1000);
+  const ts = res.timestamp || [];
+  const close = res.indicators?.quote?.[0]?.close || [];
+  const today = day(res.meta?.regularMarketTime ?? ts[ts.length - 1] ?? 0);
+  for (let i = ts.length - 1; i >= 0; i--) if (close[i] != null && day(ts[i]) < today) return close[i];
+  return null;
 }
 
 async function fetchStockQuote(ySymbol) {
@@ -95,7 +134,7 @@ async function fetchStockQuote(ySymbol) {
   if (!res) throw new Error('sin cotización');
   return {
     price: res.meta?.regularMarketPrice ?? null,
-    prevClose: res.meta?.chartPreviousClose ?? null,
+    prevClose: previousClose(res),
     currency: res.meta?.currency || 'USD',
   };
 }
@@ -122,7 +161,7 @@ export async function fetchFx(code) {
 async function fetchEuribor() {
   const url =
     'https://data-api.ecb.europa.eu/service/data/FM/M.U2.EUR.RT.MM.EURIBOR1YD_.HSTA?format=csvdata&startPeriod=1999-01';
-  const r = await fetch(url);
+  const r = await get(url);
   if (!r.ok) throw new Error(`BCE ${r.status}`);
   const lines = (await r.text()).trim().split('\n').slice(1);
   const monthly = [];
@@ -186,10 +225,22 @@ export async function refreshMarket(data) {
   const cryptos = data.assets.filter((a) => a.type === 'crypto');
   const stocks = data.assets.filter((a) => a.type === 'stock');
 
+  // Primero el precio de ahora: sirve para comprobar que el histórico es de esa moneda.
+  let cgPrices = {};
+  if (cryptos.length) {
+    try {
+      const ids = [...new Set(cryptos.map((a) => a.cgId))].join(',');
+      cgPrices = await getJson(`${CG}/simple/price?ids=${encodeURIComponent(ids)}&vs_currencies=eur&include_24hr_change=true`);
+    } catch (e) {
+      errors.push(`Precios cripto no disponibles (${e.message})`);
+    }
+  }
   for (const a of cryptos) {
+    const priceEur = cgPrices[a.cgId]?.eur;
+    if (!sameCoin(priceCache[a.id], priceEur)) delete priceCache[a.id];
     if (stale(priceCache[a.id])) {
       try {
-        priceCache[a.id] = await fetchCryptoHistory(a);
+        priceCache[a.id] = await fetchCryptoHistory(a, priceEur, priceCache[a.id]);
       } catch (e) {
         errors.push(`${a.symbol}: histórico no disponible (${e.message})`);
       }
@@ -214,19 +265,11 @@ export async function refreshMarket(data) {
     }
   }
 
-  if (cryptos.length) {
-    try {
-      const ids = [...new Set(cryptos.map((a) => a.cgId))].join(',');
-      const j = await getJson(`${CG}/simple/price?ids=${encodeURIComponent(ids)}&vs_currencies=eur&include_24hr_change=true`);
-      for (const a of cryptos) {
-        const q = j[a.cgId];
-        if (!q) continue;
-        quotes[a.id] = { price: q.eur, change24h: q.eur_24h_change ?? null, currency: 'EUR' };
-        mergeToday(priceCache[a.id], q.eur, 'EUR');
-      }
-    } catch (e) {
-      errors.push(`Precios cripto no disponibles (${e.message})`);
-    }
+  for (const a of cryptos) {
+    const q = cgPrices[a.cgId];
+    if (!(q?.eur > 0)) continue;
+    quotes[a.id] = { price: q.eur, change24h: q.eur_24h_change ?? null, currency: 'EUR' };
+    mergeToday(priceCache[a.id], q.eur, 'EUR');
   }
   for (const a of stocks) {
     try {

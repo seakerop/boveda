@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useBoveda } from '../lib/store.jsx';
+import { fmtAgo, fmtDate, todayStr } from '../lib/dates.js';
+import { parseBackup } from '../lib/vaultCrypto.js';
 import Icon from './Icon.jsx';
 import PasswordMeter, { pwStrength } from './PasswordMeter.jsx';
 import VaultDoor, { vaultAnimEnabled } from './VaultDoor.jsx';
@@ -28,17 +30,130 @@ export function BrandMark({ size = 28 }) {
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// '30 dic 2026, 14:05 (hoy)', en hora local.
+function fmtWhen(at) {
+  if (!at) return 'sin fecha';
+  const p = (n) => String(n).padStart(2, '0');
+  const day = `${at.getFullYear()}-${p(at.getMonth() + 1)}-${p(at.getDate())}`;
+  return `${fmtDate(day)}, ${p(at.getHours())}:${p(at.getMinutes())}${day > todayStr() ? '' : ` (${fmtAgo(day)})`}`;
+}
+
+function Summary({ title, when, sum }) {
+  return (
+    <div className="restore-side">
+      <strong>{title}</strong>
+      {when && <span>{when}</span>}
+      {sum ? (
+        <>
+          <span>
+            {sum.txs} {sum.txs === 1 ? 'operación' : 'operaciones'} · {sum.assets} {sum.assets === 1 ? 'elemento' : 'elementos'}
+          </span>
+          <span>{sum.lastTx ? `Última operación: ${fmtDate(sum.lastTx)}` : 'Sin operaciones'}</span>
+        </>
+      ) : (
+        <span>No se puede leer</span>
+      )}
+    </div>
+  );
+}
+
+// Restaurar una copia: primero se ve de cuándo es, después se abre con su
+// contraseña y se enseña qué trae y qué sustituiría. Hasta el último botón no se
+// escribe nada.
+function Restore({ backup, onCancel, onOpen }) {
+  const { openBackup, restoreBackup } = useBoveda();
+  const [pw, setPw] = useState('');
+  const [opened, setOpened] = useState(null);
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function restore(o) {
+    try {
+      await restoreBackup(o, onOpen);
+    } catch (e) {
+      setErr(String(e.message || e));
+      setBusy(false);
+    }
+  }
+  async function submit(e) {
+    e.preventDefault();
+    if (!pw || busy) return;
+    setErr('');
+    setBusy(true);
+    try {
+      const o = opened || (await openBackup(backup, pw));
+      if (opened || !o.replaces) return await restore(o);
+      setOpened(o);
+    } catch (e2) {
+      setErr(String(e2.message || e2));
+      setPw('');
+    }
+    setBusy(false);
+  }
+
+  const r = opened?.replaces;
+  return (
+    <form onSubmit={submit} className="restore">
+      {!r ? (
+        <>
+          <div className="restore-date">
+            <Icon name="calendar" size={18} />
+            <span>
+              <small>Backup del</small>
+              <strong>{fmtWhen(backup.exportedAt)}</strong>
+            </span>
+          </div>
+          <input
+            type="password"
+            placeholder="Contraseña de este backup"
+            aria-label="Contraseña de este backup"
+            value={pw}
+            autoFocus
+            onChange={(e) => setPw(e.target.value)}
+            autoComplete="current-password"
+          />
+        </>
+      ) : (
+        <>
+          <p className="restore-warn">
+            {r.equal
+              ? 'Este dispositivo ya tiene exactamente lo mismo que el backup.'
+              : 'Esta bóveda ya está en este dispositivo. Al restaurar, lo que hay ahora se sustituye por lo del backup y no se puede deshacer.'}
+          </p>
+          <div className="restore-sides">
+            <Summary title="Ahora" sum={r.summary} />
+            <Summary title="Backup" when={fmtWhen(backup.exportedAt)} sum={opened.summary} />
+          </div>
+          {!r.same && !r.equal && (
+            <p className="bio-note">Para quedarte con las dos, cancela y cambia antes la contraseña de la que tienes aquí.</p>
+          )}
+        </>
+      )}
+      {err && <div className="form-err">{err}</div>}
+      {!r?.equal && (
+        <button className={`btn ${r ? 'btn-danger' : 'btn-primary'}`} disabled={busy || !pw} type="submit">
+          {busy ? 'Abriendo…' : r ? 'Sustituir por el backup' : 'Restaurar'}
+        </button>
+      )}
+      <button className="btn-text restore-cancel" type="button" disabled={busy} onClick={onCancel}>
+        {r?.equal ? 'Volver' : 'Cancelar'}
+      </button>
+    </form>
+  );
+}
+
 // entry: cómo aparece la pantalla. 'intro' al abrir la app (la puerta aparece y
 // marca una combinación), 'closing' al volver a bloquear (la puerta se cierra),
 // 'none' en cualquier otro caso.
 export default function LockScreen({ entry = 'none' }) {
-  const { stage, unlock, unlockWithBio, bioState, createAndOpen, importBackup, openDemo } = useBoveda();
+  const { stage, unlock, unlockWithBio, bioState, createAndOpen, openDemo, lockNote } = useBoveda();
   const [pw, setPw] = useState('');
   const [pw2, setPw2] = useState('');
   const [ack, setAck] = useState(false);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const [creating, setCreating] = useState(stage === 'setup');
+  const [backup, setBackup] = useState(null); // archivo elegido para restaurar
   const [bioFails, setBioFails] = useState(0);
   const fileRef = useRef(null);
   const doorRef = useRef(null);
@@ -111,11 +226,17 @@ export default function LockScreen({ entry = 'none' }) {
     // El dial gira mientras se deriva la clave: la animación ocupa la espera
     // que ya existe (unas décimas de segundo), no añade una nueva.
     if (anim) doorRef.current?.spin();
-    const ok = await unlock(pw, openDoor);
+    let msg = 'Contraseña incorrecta.';
+    let ok = false;
+    try {
+      ok = await unlock(pw, openDoor);
+    } catch (e2) {
+      msg = `No se han podido leer los datos (${e2?.name || 'error'}). Recarga la app y vuelve a probar.`;
+    }
     if (!ok) {
       if (anim) await doorRef.current?.deny();
       setBusy(false);
-      setErr('Contraseña incorrecta.');
+      setErr(msg);
       setPw('');
     }
   }
@@ -153,9 +274,7 @@ export default function LockScreen({ entry = 'none' }) {
     if (!f) return;
     setErr('');
     try {
-      await importBackup(f);
-      setCreating(false);
-      setErr('✓ Backup importado. Desbloquéalo con su contraseña.');
+      setBackup(parseBackup(await f.text()));
     } catch (e2) {
       setErr(String(e2.message || e2));
     }
@@ -174,8 +293,11 @@ export default function LockScreen({ entry = 'none' }) {
         <div className="lock-body">
         <h1>Bóveda</h1>
         <p className="lock-sub">
-          {setup ? 'Crea tu bóveda. Todo se guarda cifrado en este dispositivo.' : 'Introduce tu contraseña para descifrar tus datos.'}
+          {backup ? 'Restaura tus datos desde un backup.' : setup ? 'Crea tu bóveda. Todo se guarda cifrado en este dispositivo.' : 'Introduce tu contraseña para descifrar tus datos.'}
         </p>
+        {lockNote && !backup && <p className="lock-note">{lockNote}</p>}
+        {backup && <Restore backup={backup} onCancel={() => setBackup(null)} onOpen={openDoor} />}
+        {!backup && <>
         <form onSubmit={submit}>
           <input
             type="password"
@@ -206,7 +328,7 @@ export default function LockScreen({ entry = 'none' }) {
               </label>
             </>
           )}
-          {err && <div className={err.startsWith('✓') ? 'form-ok' : 'form-err'}>{err}</div>}
+          {err && <div className="form-err">{err}</div>}
           <button className="btn btn-primary" disabled={busy} type="submit">
             {busy ? (setup ? 'Creando…' : 'Abriendo…') : setup ? 'Crear bóveda' : 'Desbloquear'}
           </button>
@@ -238,7 +360,7 @@ export default function LockScreen({ entry = 'none' }) {
         )}
         <div className="lock-actions">
           <button className="btn-text" onClick={() => fileRef.current?.click()}>
-            Importar backup
+            Restaurar un backup
           </button>
           {stage !== 'setup' && (
             <button
@@ -252,11 +374,12 @@ export default function LockScreen({ entry = 'none' }) {
             </button>
           )}
         </div>
-        <input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={onImport} />
+        </>}
+        <input ref={fileRef} type="file" accept="application/json,text/plain,.json,.txt" hidden onChange={onImport} />
         </div>
       </div>
       <p className="lock-foot">
-        <Icon name="lock" size={12} /> Cifrado AES-256 en tu dispositivo · sin cuentas ni servidores
+        <Icon name="lock" size={12} /> Cifrado en tu dispositivo · sin cuentas ni servidores
       </p>
     </div>
   );

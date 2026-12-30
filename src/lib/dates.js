@@ -53,3 +53,44 @@ export function fmtAgo(dateStr, today = todayStr()) {
   if (m < 18) return `hace ${m} meses`;
   return `hace ${Math.round(n / 365.25)} años`;
 }
+
+// '1430' con la hora local, para nombres de archivo.
+export function timeStr(d = new Date()) {
+  return pad(d.getHours()) + pad(d.getMinutes());
+}
+
+// ---------- modelos 720 y 721 (bienes y criptos en el extranjero) ----------
+// Reglas de la AEAT (preguntas frecuentes, consultadas en diciembre de 2026): se
+// informa entre el 1 de enero y el 31 de marzo de lo que había a 31 de diciembre.
+//  720: tres bloques por separado (cuentas; valores, fondos y seguros; inmuebles),
+//       cada uno si supera 50.000 €. En cuentas cuenta también el saldo medio del
+//       último trimestre.
+//  721: criptos que guarda una empresa no residente (las de cartera propia, no),
+//       si entre todas superan 50.000 €.
+//  Ya presentado, se repite si el bloque sube más de 20.000 € o si se deja de tener.
+//  Con cotitulares se mira el total, sin repartir.
+export const AEAT_720 =
+  'https://sede.agenciatributaria.gob.es/Sede/todas-gestiones/impuestos-tasas/declaraciones-informativas/modelo-720-decla_____sobre-bienes-derechos-extranjero_/preguntas-frecuentes.html';
+export const AEAT_721 =
+  'https://sede.agenciatributaria.gob.es/Sede/todas-gestiones/impuestos-tasas/declaraciones-informativas/modelo-721-decla-sobre-monedas-extranjero/preguntas-frecuentes-sobre-modelo-721.html';
+
+// La app no sabe dónde está custodiado nada: abroad es lo que se haya contestado en
+// Ajustes ({accounts, securities, realestate, crypto} o nada). values: valor en
+// euros por tipo a 31 de diciembre. Por debajo de la mitad del límite no se avisa;
+// entre la mitad y el límite sí, porque la app puede no tenerlo todo o ser
+// compartido. → null | {year, asked, m720: [bloques], m721}
+const BLOCKS = { accounts: 'cash', securities: 'stock', realestate: 'realestate', crypto: 'crypto' };
+export function foreignReport(today, abroad, values) {
+  const month = Number(today.slice(5, 7));
+  if (month > 3 || !values) return null;
+  // Sin contestar solo se pregunta por lo que suele estar fuera sin pensarlo.
+  const ask = abroad || { securities: true, crypto: true };
+  const hit = Object.keys(BLOCKS).filter((k) => ask[k] && (values[BLOCKS[k]] || 0) >= 25000);
+  if (!hit.length) return null;
+  return {
+    year: Number(today.slice(0, 4)) - 1,
+    asked: !!abroad,
+    m720: hit.filter((k) => k !== 'crypto'),
+    m721: hit.includes('crypto'),
+  };
+}
