@@ -250,7 +250,7 @@ test('retención: el CSV las separa y avisa de lo supuesto', () => {
   const csv = L.taxCsv(r);
   assert.ok(csv.startsWith('\uFEFF"Tipo"'));
   assert.match(csv, /"Retención española \(€\)";"Retención extranjera \(€\)";"Extranjera deducible, máximo \(€\)"/);
-  assert.match(csv, /"Dividendo";"2025-05-15";"AAPL";"90,00";"0,00";"27,00";"13,50";"63,00";"Origen de la retención supuesto[^"]*13,50 € por encima del 15 % del convenio"/);
+  assert.match(csv, /"Dividendo";"2025-05-15";"AAPL";"90,00";"0,00";"27,00";"13,50";"63,00";"Origen de la retención supuesto[^"]*13,50 € por encima del 15% del convenio"/);
 });
 
 // ---------- desdoblamientos ----------
