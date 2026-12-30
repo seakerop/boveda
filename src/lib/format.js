@@ -3,9 +3,11 @@
 //  hidden   → ••••• (nada absoluto ni relativo salvo estructura)
 //  percent  → oculta absolutos, muestra porcentajes
 
-const eur0 = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
-const eur2 = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' });
-const num = new Intl.NumberFormat('es-ES', { maximumFractionDigits: 8 });
+// useGrouping 'always': en español Intl deja 9854 sin punto y 14.873 con él, y en
+// una lista de importes baila. Aquí siempre 9.854.
+const eur0 = new Intl.NumberFormat('es-ES', { useGrouping: 'always', style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
+const eur2 = new Intl.NumberFormat('es-ES', { useGrouping: 'always', style: 'currency', currency: 'EUR' });
+const num = new Intl.NumberFormat('es-ES', { useGrouping: 'always', maximumFractionDigits: 8 });
 
 export const HIDDEN = '•••••';
 
@@ -57,7 +59,7 @@ export function fmtRate(v) {
 
 export function fmtCompactEur(v) {
   if (v == null || !Number.isFinite(v)) return '—';
-  return `${new Intl.NumberFormat('es-ES', { notation: 'compact', maximumFractionDigits: 1 }).format(v)} €`;
+  return `${new Intl.NumberFormat('es-ES', { useGrouping: 'always', notation: 'compact', maximumFractionDigits: 1 }).format(v)} €`;
 }
 
 export function fmtQty(v) {
@@ -74,6 +76,7 @@ export function fmtPrice(v, cur = 'EUR') {
   try {
     const abs = Math.abs(v);
     return new Intl.NumberFormat('es-ES', {
+      useGrouping: 'always',
       style: 'currency',
       currency: cur,
       // Criptos de céntimos de céntimo: cifras significativas, no decimales fijos.
@@ -116,7 +119,7 @@ export const roundSig = (v, sig = 10) => (v ? Number(v.toPrecision(sig)) : v);
 
 // Formateador del eje de precios de las gráficas.
 export function axisFormatter(v) {
-  if (Math.abs(v) >= 1000) return new Intl.NumberFormat('es-ES', { maximumFractionDigits: 0 }).format(v);
-  if (Math.abs(v) >= 1) return v.toFixed(2);
-  return v.toPrecision(3);
+  if (Math.abs(v) >= 1000) return new Intl.NumberFormat('es-ES', { useGrouping: 'always', maximumFractionDigits: 0 }).format(v);
+  if (Math.abs(v) >= 1) return v.toFixed(2).replace('.', ',');
+  return v.toPrecision(3).replace('.', ',');
 }

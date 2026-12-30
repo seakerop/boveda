@@ -82,7 +82,7 @@ function PositionRow({ p, total, privacy, spark, onOpen }) {
   );
 }
 
-export default function Dashboard({ onOpenAsset, onOpenDebt, onOpenTax, onOpenSettings, onAdd }) {
+export default function Dashboard({ onOpenAsset, onOpenDebt, onOpenSettings, onAdd }) {
   const { data, positions, series, privacy, refreshing, lastRefresh, marketErrors, doRefresh, exportBackup, notify, mutate } =
     useBoveda();
   const [tab, setTab] = useState('total');
@@ -422,17 +422,6 @@ export default function Dashboard({ onOpenAsset, onOpenDebt, onOpenTax, onOpenSe
         )}
       </section>
 
-      <div className="dash-links">
-        <button className="link-tile" onClick={onOpenTax}>
-          <Icon name="report" size={18} />
-          <span>
-            <strong>Informe para la renta</strong>
-            <small>Ganancias por FIFO y dividendos, por año</small>
-          </span>
-          <Icon name="chevron" size={16} className="link-chev" />
-        </button>
-      </div>
-
       <p className="dash-foot">
         Datos cifrados solo en este dispositivo · Precios de Yahoo Finance, CoinGecko y el BCE · Gráficas de{' '}
         <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">
@@ -440,9 +429,6 @@ export default function Dashboard({ onOpenAsset, onOpenDebt, onOpenTax, onOpenSe
         </a>
       </p>
 
-      <button className="fab" aria-label="Añadir activo" onClick={onAdd}>
-        <Icon name="plus" size={26} strokeWidth={2.2} />
-      </button>
     </div>
   );
 }

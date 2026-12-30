@@ -210,7 +210,7 @@ function TargetsCard() {
   );
 }
 
-export default function Settings({ onBack, onOpenTax, onOpenTour }) {
+export default function Settings({ onBack, onOpenTour, onOpenImport }) {
   const { data, mutate, changePassword, createDecoy, exportBackup, wipeVault, lock, notify, demo } = useBoveda();
   const [confirmWipe, setConfirmWipe] = useState('');
   const reducedMotion = (() => {
@@ -348,11 +348,11 @@ export default function Settings({ onBack, onOpenTax, onOpenTour }) {
       <TargetsCard />
 
       <section className="card">
-        <button className="link-tile flat" onClick={onOpenTax}>
-          <Icon name="report" size={18} />
+        <button className="link-tile flat" onClick={onOpenImport}>
+          <Icon name="upload" size={18} />
           <span>
-            <strong>Informe para la renta</strong>
-            <small>Ganancias por FIFO, dividendos y alquileres de cada año</small>
+            <strong>Importar operaciones</strong>
+            <small>Trae el historial de tu broker desde un archivo CSV</small>
           </span>
           <Icon name="chevron" size={16} className="link-chev" />
         </button>

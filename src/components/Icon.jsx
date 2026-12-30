@@ -1,6 +1,44 @@
 // Iconos de trazo (24×24, currentColor). Dibujados a mano para no depender de
 // ninguna librería ni CDN: la CSP solo deja cargar recursos del propio dominio.
 const P = {
+  home: (
+    <>
+      <path d="M4 10.5 12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19z" />
+      <path d="M9.5 20.5v-6h5v6" />
+    </>
+  ),
+  compass: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="m15.5 8.5-2 5-5 2 2-5z" />
+    </>
+  ),
+  swap: (
+    <>
+      <path d="M4 8.5h14" />
+      <path d="m14.5 5 3.5 3.5-3.5 3.5" />
+      <path d="M20 15.5H6" />
+      <path d="M9.5 12 6 15.5 9.5 19" />
+    </>
+  ),
+  calendar: (
+    <>
+      <rect x="4" y="5.5" width="16" height="15" rx="2.5" />
+      <path d="M4 10h16M8.5 3.5v4M15.5 3.5v4" />
+    </>
+  ),
+  upload: (
+    <>
+      <path d="M12 15.5V4.5" />
+      <path d="m7.5 9 4.5-4.5L16.5 9" />
+      <path d="M4.5 15.5V18A1.5 1.5 0 0 0 6 19.5h12a1.5 1.5 0 0 0 1.5-1.5v-2.5" />
+    </>
+  ),
+  folder: (
+    <>
+      <path d="M3.5 7A1.5 1.5 0 0 1 5 5.5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9.5V17a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 17z" />
+    </>
+  ),
   refresh: (
     <>
       <path d="M20 11a8 8 0 0 0-14.6-4.5L4 8" />

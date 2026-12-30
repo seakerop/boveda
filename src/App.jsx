@@ -1,15 +1,29 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useBoveda } from './lib/store.jsx';
 import LockScreen, { BrandMark } from './components/LockScreen.jsx';
 import { vaultAnimEnabled } from './components/VaultDoor.jsx';
 import Dashboard from './components/Dashboard.jsx';
-import AssetDetail from './components/AssetDetail.jsx';
 import AddAsset from './components/AddAsset.jsx';
-import Settings from './components/Settings.jsx';
-import DebtDetail from './components/DebtDetail.jsx';
-import TaxReport from './components/TaxReport.jsx';
 import Tour from './components/Tour.jsx';
 import Icon from './components/Icon.jsx';
+
+// Las pantallas que no son el panel se bajan aparte: el panel abre antes y el
+// service worker ya las tiene guardadas para cuando no hay conexión.
+const AssetDetail = lazy(() => import('./components/AssetDetail.jsx'));
+const DebtDetail = lazy(() => import('./components/DebtDetail.jsx'));
+const Settings = lazy(() => import('./components/Settings.jsx'));
+const TaxReport = lazy(() => import('./components/TaxReport.jsx'));
+const Plan = lazy(() => import('./components/Plan.jsx'));
+const ImportCsv = lazy(() => import('./components/ImportCsv.jsx'));
+
+const TABS = [
+  { name: 'dashboard', label: 'Inicio', icon: 'home' },
+  { name: 'plan', label: 'Plan', icon: 'compass' },
+  { name: 'tax', label: 'Renta', icon: 'report' },
+  { name: 'settings', label: 'Ajustes', icon: 'settings' },
+];
+// Qué pestaña queda marcada en las pantallas que cuelgan de otra.
+const TAB_OF = { asset: 'dashboard', debt: 'dashboard', import: 'settings' };
 
 const PRIVACY_ICON = { normal: 'eye', hidden: 'eyeOff', percent: 'percent' };
 const PRIVACY_TITLE = {
@@ -121,6 +135,18 @@ export default function App() {
     }
   };
   const empty = data && !data.assets.length && !(data.debts || []).length;
+  const current = TAB_OF[view.name] || view.name;
+  const tab = (t) => (
+    <button
+      key={t.name}
+      className={`tab ${current === t.name ? 'tab-on' : ''}`}
+      aria-current={current === t.name ? 'page' : undefined}
+      onClick={() => setView({ name: t.name })}
+    >
+      <Icon name={t.icon} size={22} />
+      {t.label}
+    </button>
+  );
   return (
     <div className={`app ${vaultAnimEnabled() ? "" : "app-static"}`}>
       <header className="topbar">
@@ -140,9 +166,6 @@ export default function App() {
           >
             <Icon name={PRIVACY_ICON[privacy]} />
           </button>
-          <button className="btn-icon" aria-label="Ajustes" title="Ajustes" onClick={() => setView({ name: 'settings' })}>
-            <Icon name="settings" />
-          </button>
           <button className="btn-icon" aria-label="Bloquear" title="Bloquear" onClick={lock}>
             <Icon name="lock" />
           </button>
@@ -157,22 +180,38 @@ export default function App() {
         </div>
       )}
       <main>
-        {view.name === 'dashboard' && (
-          <Dashboard
-            onOpenAsset={(id) => setView({ name: 'asset', id })}
-            onOpenDebt={(id) => setView({ name: 'debt', id })}
-            onOpenTax={() => setView({ name: 'tax' })}
-            onOpenSettings={() => setView({ name: 'settings' })}
-            onAdd={() => setAdding(true)}
-          />
-        )}
-        {view.name === 'asset' && <AssetDetail key={view.id} assetId={view.id} onBack={home} />}
-        {view.name === 'debt' && <DebtDetail key={view.id} debtId={view.id} onBack={home} />}
-        {view.name === 'settings' && (
-          <Settings onBack={home} onOpenTax={() => setView({ name: 'tax' })} onOpenTour={() => setTourAgain(true)} />
-        )}
-        {view.name === 'tax' && <TaxReport onBack={home} />}
+        <Suspense fallback={<div className="view-loading" />}>
+          {view.name === 'dashboard' && (
+            <Dashboard
+              onOpenAsset={(id) => setView({ name: 'asset', id })}
+              onOpenDebt={(id) => setView({ name: 'debt', id })}
+              onOpenSettings={() => setView({ name: 'settings' })}
+              onAdd={() => setAdding(true)}
+            />
+          )}
+          {view.name === 'asset' && <AssetDetail key={view.id} assetId={view.id} onBack={home} />}
+          {view.name === 'debt' && <DebtDetail key={view.id} debtId={view.id} onBack={home} />}
+          {view.name === 'settings' && (
+            <Settings
+              onBack={home}
+                onOpenTour={() => setTourAgain(true)}
+              onOpenImport={() => setView({ name: 'import' })}
+            />
+          )}
+          {view.name === 'tax' && <TaxReport onBack={home} />}
+          {view.name === 'plan' && (
+            <Plan onOpenAsset={(id) => setView({ name: 'asset', id })} onOpenSettings={() => setView({ name: 'settings' })} />
+          )}
+          {view.name === 'import' && <ImportCsv onBack={() => setView({ name: 'settings' })} />}
+        </Suspense>
       </main>
+      <nav className="tabbar" aria-label="Secciones">
+        {TABS.slice(0, 2).map(tab)}
+        <button className="tab-add" aria-label="Añadir" title="Añadir" onClick={() => setAdding(true)}>
+          <Icon name="plus" size={26} strokeWidth={2.2} />
+        </button>
+        {TABS.slice(2).map(tab)}
+      </nav>
       {adding && <AddAsset onClose={() => setAdding(false)} />}
       {showTour && !adding && (
         <Tour

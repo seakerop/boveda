@@ -22,7 +22,7 @@ const STEPS = [
     title: 'Añade lo que tienes',
     text: (
       <>
-        Con el botón <strong>+</strong> de abajo a la derecha. En cripto y bolsa buscas por nombre (Bitcoin, Apple, un
+        Con el botón <strong>+</strong> de abajo, en el centro. En cripto y bolsa buscas por nombre (Bitcoin, Apple, un
         ETF…) y los precios se actualizan solos. Un piso se apunta con lo que pagaste y, de vez en cuando, una
         valoración. El dinero del banco va como cuenta.
       </>
@@ -86,7 +86,7 @@ const STEPS = [
       </>
     ),
     tip: 'Lo más importante: la contraseña no se puede recuperar. Haz un backup de vez en cuando; la app te lo recuerda cada mes.',
-    where: 'Barra de arriba y Ajustes',
+    where: 'Ojo y candado arriba; huella en Ajustes',
   },
 ];
 
