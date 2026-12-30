@@ -355,6 +355,35 @@ const id = () => 'id' + ++n;
   const st = LO.loanState(debt, [{ debtId: 'd', date: '2026-06-01', amount: 30000, mode: 'cuota' }], null, ctx, '2026-10-20');
   const beforeR = LO.paymentBeforeReview(st);
   check('Z diferencia solo por el tipo', Math.abs(st.nextReview.payment - beforeR) < 0.5, [beforeR, st.nextReview.payment]);
+
+  // Z2: amortización entre la última cuota y la revisión
+  const debt2 = { ...debt, rate: { ...debt.rate, nextReview: '2026-10-25' } };
+  const ctx2 = { euribor: new Map([['2026-09', 2]]) };
+  const st2 = LO.loanState(debt2, [{ debtId: 'd', date: '2026-10-10', amount: 30000, mode: 'cuota' }], null, ctx2, '2026-10-12');
+  check('Z2 amortización justo antes de revisar', Math.abs(st2.nextReview.payment - LO.paymentBeforeReview(st2)) < 0.5,
+    [LO.paymentBeforeReview(st2), st2.nextReview.payment]);
+
+  // O: reforma posterior a la última valoración no se ve como pérdida
+  const dO = empty();
+  dO.assets.push({ id: 'h', type: 'realestate', name: 'Piso', symbol: 'Piso' });
+  dO.transactions.push({ id: id(), assetId: 'h', kind: 'buy', date: '2020-01-01', qty: 1, price: 200000, fee: 20000 });
+  dO.valuations.push({ id: id(), assetId: 'h', date: '2022-01-01', value: 220000 });
+  dO.transactions.push({ id: id(), assetId: 'h', kind: 'cost', date: '2023-01-01', qty: 1, price: 30000 });
+  const [pO] = P.computePositions(dO, {});
+  check('O valoración + reforma posterior', near(pO.valueEur, 250000) && near(pO.pnl, 0), [pO.valueEur, pO.pnl]);
+  const rowsO = P.buildDailySeries(dO, '2023-01-02');
+  check('O serie coherente', near(rowsO.at(-1).realestate, 250000), rowsO.at(-1).realestate);
+
+  // Interpolación entre la compra y la primera valoración (sin escalón)
+  const dV = empty();
+  dV.assets.push({ id: 'h', type: 'realestate', name: 'Piso', symbol: 'Piso' });
+  dV.transactions.push({ id: id(), assetId: 'h', kind: 'buy', date: '2024-01-01', qty: 1, price: 200000 });
+  dV.valuations.push({ id: id(), assetId: 'h', date: '2025-01-01', value: 236600 });
+  const rowsV = P.buildDailySeries(dV, '2025-01-02');
+  const mid = rowsV.find((r) => r.date === '2024-07-02');
+  check('V compra a coste', near(rowsV[0].realestate, 200000), rowsV[0].realestate);
+  check('V a mitad de camino, a mitad de la revalorización', Math.abs(mid.realestate - 218300) < 300, mid.realestate);
+  check('V en la valoración', near(rowsV.find((r) => r.date === '2025-01-01').realestate, 236600));
 }
 
 console.log(`\n${passes} pruebas OK, ${fails} fallos`);
