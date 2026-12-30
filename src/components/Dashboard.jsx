@@ -156,7 +156,7 @@ function EmptyVault({ onAdd, onOpenImport }) {
 
 // Tarjeta de la gráfica: qué vale, cuánto se ha ganado y cuánto se ha aportado en el
 // periodo. Al recorrerla con el dedo, esas mismas cifras pasan a las de ese día.
-function ChartCard({ series, privacy, tab, setTab, range, setRange, prefs, setPref, waiting, gaps, onRetry }) {
+function ChartCard({ data, series, privacy, tab, setTab, range, setRange, prefs, setPref, waiting, gaps, onRetry }) {
   const [day, setDay] = useState(null);
   const cut = rangeCutoff(range);
   const isCash = tab === 'cash';
@@ -494,6 +494,7 @@ export default function Dashboard({ memo, onOpenAsset, onOpenDebt, onOpenSetting
 
   const chart = (
     <ChartCard
+        data={data}
       series={series}
       privacy={privacy}
       tab={tab}
