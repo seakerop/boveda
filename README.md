@@ -7,6 +7,7 @@ se guarda cifrado en el propio dispositivo con una contraseña maestra.
 ```bash
 npm install
 npm run dev   # http://localhost:5175
+npm test      # pruebas de los cálculos
 ```
 
 ## Cómo funciona
@@ -14,7 +15,8 @@ npm run dev   # http://localhost:5175
 Los datos se cifran con AES-256-GCM antes de tocar IndexedDB (la clave sale de la
 contraseña con PBKDF2, 600k iteraciones). Sin la contraseña no hay forma de recuperar
 nada, no existe "olvidé mi contraseña". La app se bloquea sola con la inactividad y
-se puede exportar un backup, que también va cifrado.
+se puede exportar un backup, que también va cifrado. En los navegadores que lo permiten,
+guarda sola una copia cifrada en la carpeta que elijas.
 
 Extras de paranoia: un botón para ocultar las cifras (o mostrar solo porcentajes) y la
 opción de crear una segunda bóveda con otra contraseña, por si alguien te obliga a
@@ -31,8 +33,8 @@ bloqueo de pantalla.
 Los precios vienen de Yahoo Finance (histórico completo, a través de un pequeño proxy
 porque no tiene CORS), CoinGecko y el BCE para los tipos de cambio. Ninguna necesita
 API key. La evolución del portfolio se reconstruye desde la primera compra y se pinta
-en velas semanales con lightweight-charts, con una línea debajo con el dinero que has
-ido metiendo: la distancia entre las dos es lo que has ganado de verdad.
+con lightweight-charts, en línea o en velas semanales. Al recorrerla separa lo que has
+ganado de lo que has aportado, que no es lo mismo.
 
 Todo sale de las operaciones: compras, ventas, dividendos, alquileres y gastos de los
 pisos. Cada operación en divisa guarda el tipo de cambio de su día, así que el coste en
@@ -47,8 +49,18 @@ a ver desde Ajustes).
 
 Para la renta hay un informe por año con las ganancias y pérdidas calculadas por FIFO,
 que es como lo hace Hacienda (y no coincide con el precio medio), avisando de la regla
-de los dos meses, y con los dividendos y sus retenciones. Se exporta a CSV. Es una
+de los dos meses, y con los dividendos, separando lo retenido en España de lo retenido fuera (que va a la
+deducción por doble imposición). Cambiar una cripto por otra se apunta en un paso y cuenta
+como venta, que es como lo ve Hacienda. Se exporta a CSV. Es una
 ayuda para preparar la declaración, no asesoramiento fiscal.
+
+El historial se puede importar desde el CSV del broker (Degiro, Trade Republic, Interactive
+Brokers, Binance, Coinbase o cualquier otro diciendo qué es cada columna). Antes de guardar
+se revisa todo: lo repetido sale desmarcado y lo que no se entiende, con su motivo.
+
+La pestaña Plan mira hacia delante: cómo repartir el próximo dinero para acercarte a tu
+objetivo sin vender, hacia dónde iría el patrimonio con los supuestos que pongas, y las
+cuotas y cobros de los próximos doce meses.
 
 Avisa cuando toca hacer backup, cuando se acerca la revisión de la hipoteca y cuando la
 valoración de un piso se ha quedado vieja. Y puedes fijar un reparto objetivo (tanto en

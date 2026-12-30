@@ -113,6 +113,7 @@ function Skipped({ skipped }) {
 }
 
 function DropZone({ onFile, busy }) {
+  const { holdHideLock } = useBoveda();
   const [over, setOver] = useState(false);
   // Si el archivo cae fuera de la zona, el navegador lo abriría y cerraría la app.
   useEffect(() => {
@@ -143,6 +144,8 @@ function DropZone({ onFile, busy }) {
         type="file"
         accept=".csv,.txt,.tsv,text/csv,text/plain,text/tab-separated-values"
         disabled={busy}
+        // Elegir el archivo manda la app a segundo plano: que no se bloquee mientras.
+        onClick={() => holdHideLock()}
         onChange={(e) => {
           const f = e.target.files?.[0];
           e.target.value = ''; // que se pueda volver a elegir el mismo

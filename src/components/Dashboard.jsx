@@ -5,7 +5,7 @@ import { periodRows, readPanelPrefs, rowAt, SORTS, sortPositions, writePanelPref
 import { euriborMap, loanState } from '../lib/loan.js';
 import { fmtEur, fmtPct, money, moneySigned } from '../lib/format.js';
 import { addDays, fmtAgo, fmtDate, fmtMonthYear, todayStr } from '../lib/dates.js';
-import CandleChart, { LINE, RangePicker, rangeCutoff, RANGES } from './CandleChart.jsx';
+import CandleChart, { LINE, RangePicker, rangeCutoff, RANGES } from './ChartArea.jsx';
 import Donut from './Donut.jsx';
 import Sparkline from './Sparkline.jsx';
 import Notices, { useNotices } from './Notices.jsx';

@@ -29,7 +29,7 @@ import {
   roundSig,
 } from '../lib/format.js';
 import { daysBetween, fmtAgo, fmtDate, todayStr } from '../lib/dates.js';
-import CandleChart, { RangePicker, rangeCutoff } from './CandleChart.jsx';
+import CandleChart, { RangePicker, rangeCutoff } from './ChartArea.jsx';
 import useModal from './useModal.js';
 import Icon, { AssetAvatar } from './Icon.jsx';
 import NumberInput from './NumberInput.jsx';

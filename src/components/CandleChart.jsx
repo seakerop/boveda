@@ -10,46 +10,11 @@ import {
   TickMarkType,
 } from 'lightweight-charts';
 import { axisFormatter, fmtPct } from '../lib/format.js';
-import { addDays, fmtDate, todayStr } from '../lib/dates.js';
+import { fmtDate } from '../lib/dates.js';
+import { LINE } from './ChartArea.jsx';
 
 export const UP = '#34c77b';
 export const DOWN = '#f06b6b';
-export const LINE = '#aab6cc';
-
-// text: cómo se dice el periodo en una frase ("Ganado en 3 meses").
-export const RANGES = [
-  { key: '1m', label: '1M', days: 31, text: 'en 1 mes' },
-  { key: '3m', label: '3M', days: 92, text: 'en 3 meses' },
-  { key: '6m', label: '6M', days: 183, text: 'en 6 meses' },
-  { key: '1y', label: '1A', days: 366, text: 'en 1 año' },
-  { key: '2y', label: '2A', days: 731, text: 'en 2 años' },
-  { key: '5y', label: '5A', days: 1827, text: 'en 5 años' },
-  { key: 'all', label: 'Todo', days: null, text: 'en total' },
-];
-
-export function rangeCutoff(rangeKey) {
-  const r = RANGES.find((x) => x.key === rangeKey);
-  if (!r || !r.days) return null;
-  return addDays(todayStr(), -r.days);
-}
-
-export function RangePicker({ value, onChange }) {
-  return (
-    <div className="range-picker" role="group" aria-label="Periodo de la gráfica">
-      {RANGES.map((r) => (
-        <button
-          key={r.key}
-          aria-pressed={value === r.key}
-          aria-label={r.days ? r.text.replace('en ', '') : 'Todo el histórico'}
-          className={value === r.key ? 'seg seg-on' : 'seg'}
-          onClick={() => onChange(r.key)}
-        >
-          {r.label}
-        </button>
-      ))}
-    </div>
-  );
-}
 
 // Las marcas del eje que caen casi encima de la etiqueta del último valor no se
 // escriben: si no, se leen las dos cifras una sobre otra.
