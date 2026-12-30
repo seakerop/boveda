@@ -62,7 +62,7 @@ function useUpdate() {
 }
 
 function UpdateBar() {
-  const { stage, flush, notify } = useBoveda();
+  const { stage, flush, settled, notify } = useBoveda();
   const waiting = useUpdate();
   const [closed, setClosed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -71,19 +71,23 @@ function UpdateBar() {
   useEffect(() => {
     if (!waiting) return;
     // Bloqueada y en segundo plano no hay nada que perder ni nadie mirando.
-    const idle = () => document.hidden && stage !== 'open';
+    let alive = true;
+    const idle = () => alive && document.hidden && stage !== 'open';
+    // Al bloquear puede quedar una copia o un guardado terminando: se le espera.
+    const whenIdle = (fn) => idle() && settled().then(() => idle() && fn());
     // La activa esta pestaña (se recarga) u otra: entonces aquí se deja el aviso, y
     // lo que se esté haciendo sigue funcionando con la versión de antes.
-    const onChange = () => (reload.current || idle()) && location.reload();
+    const onChange = () => (reload.current ? location.reload() : whenIdle(() => location.reload()));
     navigator.serviceWorker.addEventListener('controllerchange', onChange);
-    const quiet = () => idle() && waiting.postMessage('actualizar-si-sola');
+    const quiet = () => whenIdle(() => waiting.postMessage('actualizar-si-sola'));
     quiet();
     document.addEventListener('visibilitychange', quiet);
     return () => {
+      alive = false;
       navigator.serviceWorker.removeEventListener('controllerchange', onChange);
       document.removeEventListener('visibilitychange', quiet);
     };
-  }, [waiting, stage]);
+  }, [waiting, stage, settled]);
 
   async function update() {
     setBusy(true);

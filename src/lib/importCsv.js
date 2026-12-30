@@ -20,6 +20,7 @@ import { fxAt, fxBase, sortTxs, splitFactor, txCurrency, validateSequence } from
 export const MAX_BYTES = 5 * 1024 * 1024;
 export const MAX_ROWS = 20000;
 const MAX_COLS = 100;
+const MAX_CELL = 300; // de sobra para una descripción; evita que una celda gigante congele la app
 const EPS = 1e-9;
 
 // Error con un mensaje pensado para enseñarlo tal cual.
@@ -75,7 +76,7 @@ export function parseCsv(text, delimiter = ',') {
   let line = 1;
   let rowLine = 1;
   const endCell = () => {
-    cells.push(clean(cell));
+    cells.push(clean(cell.slice(0, MAX_CELL)));
     cell = '';
     started = false;
     if (cells.length > MAX_COLS) throw new ImportError(`La línea ${rowLine} tiene más de ${MAX_COLS} columnas: no parece un historial de operaciones.`);

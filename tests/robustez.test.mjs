@@ -164,7 +164,7 @@ test('almacenamiento lleno: vacía la caché de precios y reintenta; si no, qued
   assert.equal(b.s.dirty, true);
   assert.deepEqual(b.s.head.ops, ['x', 'y']); // no se pierde: sigue en pantalla
   db.fail = null;
-  await b.s.retry();
+  await b.s.commit(null);
   assert.equal(b.s.dirty, false);
   assert.deepEqual(await stored(db), ['x', 'y']);
 });
@@ -364,4 +364,61 @@ test('recordatorio del 720 y el 721: solo en temporada y si puede venir a cuento
     m720: ['realestate'],
     m721: true,
   });
+});
+
+// ---------- casos de la revisión de seguridad ----------
+
+test('un cambio que no se pudo guardar sobrevive a lo que guarde otra pestaña', async () => {
+  const db = store(start);
+  const p = tab(db);
+  const q = tab(db);
+  db.fail = new Error('disco');
+  await assert.rejects(p.s.commit(add('p1')));
+  await assert.rejects(p.s.commit(add('p2')));
+  db.fail = null;
+  await q.s.commit(add('q1'));
+  await p.s.sync(); // aviso de la otra pestaña
+  await p.s.idle();
+  assert.deepEqual(p.s.head.ops, ['q1', 'p1', 'p2']); // sigue en pantalla
+  assert.equal(p.s.dirty, true);
+  await p.s.commit(null);
+  assert.equal(p.s.dirty, false);
+  assert.deepEqual(await stored(db), ['q1', 'p1', 'p2']);
+  await p.s.commit(add('p3')); // y no se repite
+  assert.deepEqual(await stored(db), ['q1', 'p1', 'p2', 'p3']);
+});
+
+test('reintentar sin haberse enterado de la otra pestaña tampoco pierde nada', async () => {
+  const db = store(start);
+  const p = tab(db);
+  const q = tab(db);
+  db.fail = new Error('disco');
+  await assert.rejects(p.s.commit(add('p1')));
+  db.fail = null;
+  await q.s.commit(add('q1'));
+  await p.s.commit(null);
+  await p.s.idle();
+  assert.deepEqual(await stored(db), ['q1', 'p1']);
+  assert.deepEqual(p.s.head.ops, ['q1', 'p1']);
+});
+
+test('cambiar la contraseña con un cambio pendiente lo guarda también', async () => {
+  const db = store(start);
+  const p = tab(db);
+  const q = tab(db);
+  db.fail = new Error('disco');
+  await assert.rejects(p.s.commit(add('p1')));
+  db.fail = null;
+  await q.s.commit(add('q1'));
+  await p.s.rekey('k2', 's2', 1, {});
+  assert.deepEqual(await stored(db, 'k2'), ['q1', 'p1']);
+});
+
+test('con el reloj atrasado no se borra la copia recién hecha', async () => {
+  const dir = folder();
+  let list = [];
+  for (let i = 40; i < 52; i++) list = await writeCopy(dir, list, { iv: `c${i}` }, day(i), '1000');
+  list = await writeCopy(dir, list, { iv: 'nueva' }, day(33), '1000');
+  const made = list.find((f) => f.iv === 'nueva');
+  assert.ok(made && dir.files[made.n]);
 });

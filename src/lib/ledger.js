@@ -570,7 +570,13 @@ export function taxYears(data) {
 // ---------- CSV del informe ----------
 
 const csvNum = (v) => (Number.isFinite(v) ? v.toFixed(2).replace('.', ',') : '');
-const csvCell = (s) => `"${String(s ?? '').replace(/"/g, '""')}"`;
+// Un texto que empiece como una fórmula (=, +, -, @) lleva un apóstrofo delante, para
+// que la hoja de cálculo no lo ejecute. Los números pasan tal cual.
+const csvCell = (s) => {
+  let t = String(s ?? '');
+  if (/^[=+\-@\t\r]/.test(t) && !/^-?[\d.,]+$/.test(t)) t = `'${t}`;
+  return `"${t.replace(/"/g, '""')}"`;
+};
 
 export function taxCsv(r) {
   const nameOf = (a) => a?.symbol || a?.name || '';

@@ -217,18 +217,36 @@ export function BovedaProvider({ children }) {
     [notify]
   );
 
+  // Guardados y copias en marcha, también los que siguen tras bloquear.
+  const jobs = useRef(new Set());
+  const track = useCallback((p) => {
+    jobs.current.add(p);
+    const end = () => jobs.current.delete(p);
+    p.then(end, end);
+    return p;
+  }, []);
+  // Espera a que acaben (con tope: una carpeta que no responde no lo bloquea todo).
+  const settled = useCallback(
+    () => Promise.race([Promise.allSettled([...jobs.current]), new Promise((r) => setTimeout(r, 15000))]),
+    []
+  );
+
   const scheduleCopyRef = useRef(null);
   const commit = useCallback(
     (fn, silent = false) => {
       const s = sessRef.current;
       if (!s) return;
-      const saved = s.commit((d) => {
-        const next = fn(d);
-        // Que hay algo por copiar se guarda con el propio cambio: si la app se
-        // cierra antes de copiarlo, se hace la próxima vez.
-        if (next && !silent && next.settings.autoCopy) next.settings.autoCopy.pending = true;
-        return next;
-      });
+      // Sin fn solo se reintenta lo que no se pudo guardar.
+      const change =
+        fn &&
+        ((d) => {
+          const next = fn(d);
+          // Que hay algo por copiar se guarda con el propio cambio: si la app se
+          // cierra antes de copiarlo, se hace la próxima vez.
+          if (next && !silent && next.settings.autoCopy) next.settings.autoCopy.pending = true;
+          return next;
+        });
+      const saved = track(s.commit(change));
       showVault(s.head);
       if (!silent) {
         changeSeq.current++;
@@ -240,7 +258,7 @@ export function BovedaProvider({ children }) {
       );
       return saved;
     },
-    [showVault, reportSaveError]
+    [showVault, reportSaveError, track]
   );
 
   const mutate = useCallback(
@@ -300,13 +318,16 @@ export function BovedaProvider({ children }) {
   const copyNowRef = useRef(null);
   const lock = useCallback(() => {
     if (demoRef.current) return leave(); // al salir del ejemplo se vuelve a donde se estaba
+    // Último intento de lo que no se pudo guardar; si falla, reportSaveError lo deja
+    // dicho en la pantalla de bloqueo.
+    if (sessRef.current?.dirty) commit(null, true);
     // La copia pendiente sale ya: va cifrada y no necesita la pantalla abierta.
     if (vaultRef.current?.settings.autoCopy?.pending) copyNowRef.current?.().catch(() => {});
     resetSession();
     setLockNote('');
     setStage('locked');
     refreshBio();
-  }, [leave, refreshBio, resetSession]);
+  }, [commit, leave, refreshBio, resetSession]);
 
   // Abre la sesión de guardado de un registro ya descifrado.
   const startSession = useCallback(
@@ -380,7 +401,7 @@ export function BovedaProvider({ children }) {
     if (stage !== 'open') return;
     const timer = setInterval(() => {
       const s = sessRef.current;
-      if (s?.dirty && !s.pending) commit((d) => d, true);
+      if (s?.dirty && !s.pending) commit(null, true);
     }, 20000);
     const onLeave = (e) => {
       const s = sessRef.current;
@@ -468,7 +489,7 @@ export function BovedaProvider({ children }) {
       // Primero la caché y después la bóveda: si la app se cerrase entre las dos
       // escrituras, la bóveda vieja (con las cachés dentro) sigue intacta.
       if (!marketOk || Object.keys(legacy).length) persistMarket(m);
-      if (migrated) commit((d) => d, true);
+      if (migrated) commit(null, true);
       scheduleCopyRef.current?.();
     },
     [startSession, commit, persistMarket]
@@ -580,7 +601,7 @@ export function BovedaProvider({ children }) {
   // El registro cifrado tal como está escrito, con lo último ya guardado.
   const currentRecord = useCallback(async (s) => {
     await s.idle();
-    if (s.dirty) await commit((d) => d, true); // si sigue sin poder escribirse, falla y se dice
+    if (s.dirty) await commit(null, true); // si sigue sin poder escribirse, falla y se dice
     const rec = await db.getVault(s.id);
     if (!rec) throw new Error('No se encontró la bóveda.');
     return rec;
@@ -635,7 +656,7 @@ export function BovedaProvider({ children }) {
 
   // Guarda en la carpeta elegida la copia del día. ask: se puede pedir permiso
   // (solo tras un toque).
-  const copyNow = useCallback(async ({ ask = false } = {}) => {
+  const copyWork = useCallback(async ({ ask = false } = {}) => {
     const s = sessRef.current;
     const conf = s?.head.settings.autoCopy;
     if (!conf) return { ok: false };
@@ -673,6 +694,7 @@ export function BovedaProvider({ children }) {
       return { ok: false };
     }
   }, [showVault, holdHideLock]);
+  const copyNow = useCallback((opts) => track(copyWork(opts)), [copyWork, track]);
   copyNowRef.current = copyNow;
 
   scheduleCopyRef.current = () => {
@@ -944,7 +966,7 @@ export function BovedaProvider({ children }) {
       window.removeEventListener('focus', onFocus);
       hideHold.current = 0;
     };
-  }, [stage, lock]);
+  }, [stage, lock, vault?.settings.autoLockMin]);
 
   const cyclePrivacy = useCallback(() => {
     setPrivacy((p) => (p === 'normal' ? 'hidden' : p === 'hidden' ? 'percent' : 'normal'));
@@ -991,6 +1013,7 @@ export function BovedaProvider({ children }) {
     wipeVault,
     lockNote,
     flush,
+    settled,
     holdHideLock,
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
