@@ -90,7 +90,8 @@ input:hover, select:hover { border-color: var(--border-strong); }
 input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(76, 141, 234, 0.18); background: var(--surface-3); }
 input[type='checkbox'] { width: auto; accent-color: var(--accent); }
 input[type='date'], input[type='month'] { min-height: 46px; }
-::-webkit-calendar-picker-indicator { filter: invert(0.75); cursor: pointer; }
+/* Con color-scheme: dark, el navegador ya pinta el calendario en claro. */
+::-webkit-calendar-picker-indicator { cursor: pointer; }
 
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 input:focus-visible, select:focus-visible { outline: none; }
@@ -136,7 +137,7 @@ input:focus-visible, select:focus-visible { outline: none; }
 }
 /* Las pantallas con dos columnas llegan al ancho de la barra; las de leer, no. */
 @media (min-width: 1000px) {
-  .app[data-view='plan'] { --page: 1180px; }
+  .app:is([data-view='plan'], [data-view='asset'], [data-view='debt']) { --page: 1180px; }
 }
 @media (min-width: 1080px) {
   .app[data-view='dashboard'] { --page: 1180px; }
@@ -520,6 +521,7 @@ h1.total-label { margin-bottom: 0; }
 .field-hint { font-size: 12px; color: var(--muted); font-weight: 450; }
 .field-hint .btn-text { font-size: 12px; }
 .field-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+@media (max-width: 420px) { .field-pair.pair-review { grid-template-columns: 1fr; } }
 .num-input { position: relative; display: block; width: 100%; }
 .num-input.has-suffix input { padding-right: 34px; }
 .num-suffix { position: absolute; right: 13px; top: 50%; transform: translateY(-50%); color: var(--muted); font-size: 13px; pointer-events: none; }
@@ -622,6 +624,7 @@ input.switch:focus { box-shadow: 0 0 0 3px rgba(76, 141, 234, 0.25); }
 }
 @keyframes fade { from { opacity: 0; } }
 @keyframes rise { from { transform: translateY(24px); opacity: 0; } }
+.modal:focus { outline: none; }
 .modal-head { display: flex; align-items: center; gap: 6px; margin-bottom: 16px; }
 .modal-head h2 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.015em; flex: 1; }
 
@@ -648,8 +651,11 @@ input.switch:focus { box-shadow: 0 0 0 3px rgba(76, 141, 234, 0.25); }
   border-radius: 10px; text-align: left; align-items: baseline;
 }
 .search-row:hover { background: var(--surface-2); }
-.search-sym { font-weight: 700; min-width: 64px; }
-.search-name { flex: 1; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.search-sym { font-weight: 700; min-width: 76px; max-width: 40%; overflow-wrap: anywhere; }
+.search-what { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.search-name { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.search-what .search-name { white-space: normal; line-height: 1.35; }
+.picked-row .search-name { flex: 1; }
 .search-detail { font-size: 12px; color: var(--muted); }
 .picked-row {
   display: flex; gap: 10px; align-items: baseline;
@@ -657,10 +663,11 @@ input.switch:focus { box-shadow: 0 0 0 3px rgba(76, 141, 234, 0.25); }
 }
 
 /* ---------- fichas de detalle ---------- */
-.detail-head { display: flex; gap: 12px; align-items: center; padding: 2px 0 16px; }
-.detail-titles { min-width: 0; }
-.detail-title { font-size: 20px; font-weight: 750; letter-spacing: -0.02em; }
-.detail-sub { font-size: 13px; color: var(--muted); }
+.page-head { display: flex; gap: 12px; align-items: center; min-height: 48px; margin: 0 2px 16px; }
+.page-head > .btn-icon { margin-left: -8px; margin-right: -4px; }
+.page-titles { min-width: 0; }
+.page-titles h1 { margin: 0; font-size: 23px; font-weight: 750; letter-spacing: -0.025em; line-height: 1.2; overflow-wrap: anywhere; }
+.page-titles p { margin: 2px 0 0; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 .stat-hero { padding-bottom: 14px; margin-bottom: 14px; border-bottom: 1px solid var(--border); }
 .stat-hero-value { font-size: 32px; font-weight: 750; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; margin-top: 2px; }
 .stat-hero-sub { font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -710,7 +717,15 @@ input.switch:focus { box-shadow: 0 0 0 3px rgba(76, 141, 234, 0.25); }
   background: rgba(255, 255, 255, 0.08); overflow: hidden;
 }
 .debt-progress > * { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--accent-strong), var(--accent)); }
-.debt-progress.big { flex: none; width: 100%; height: 8px; margin-top: 16px; }
+.loan-bar { display: flex; gap: 2px; height: 12px; margin-top: 18px; border-radius: 99px; overflow: hidden; background: rgba(255, 255, 255, 0.08); }
+.loan-bar > span { min-width: 3px; }
+.loan-paid { background: var(--accent); }
+.loan-left { background: #5b6b88; }
+.loan-interest { background: var(--warn); }
+.loan-legend { list-style: none; margin: 10px 0 0; padding: 0; font-size: 13px; color: var(--ink-2); }
+.loan-legend li { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; }
+.loan-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 6px; }
+.loan-legend strong { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 
 .sim-inputs { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; }
 .sim-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -751,14 +766,31 @@ input.switch:focus { box-shadow: 0 0 0 3px rgba(76, 141, 234, 0.25); }
 }
 .schedule tbody tr { border-bottom: 1px solid rgba(255, 255, 255, 0.04); }
 .schedule tbody tr:nth-child(even):not(.schedule-extra):not(.schedule-review) { background: rgba(255, 255, 255, 0.015); }
-.schedule-past { color: var(--muted); }
 .schedule-extra td { color: var(--good); background: var(--good-soft); }
 .schedule-review td { color: var(--accent); background: rgba(76, 141, 234, 0.07); }
-details > summary.card-title { list-style: none; margin-bottom: 0; cursor: pointer; min-height: 24px; }
+/* Cuadro de amortización, plegado por años. */
+.sch summary, .sch-head { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; }
+.sch summary::-webkit-details-marker, .sch-head::-webkit-details-marker { display: none; }
+.sch-head { flex-wrap: wrap; gap: 4px 12px; }
+.sch-head .card-title { margin: 0; }
+.sch { margin-top: 12px; }
+.sch summary { padding: 12px 0; font-size: 14px; }
+.sch summary > .icon { color: var(--muted); transition: transform 0.2s; }
+.sch details[open] > summary > .icon { transform: rotate(90deg); }
+.sch-year, .sch-past { border-top: 1px solid var(--border); }
+.sch-past > summary { color: var(--ink-2); }
+.sch-past > .sch-year { margin-left: 12px; }
+.sch-sum { flex: 1; display: flex; justify-content: space-between; gap: 0 10px; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.sch-table { table-layout: fixed; margin-bottom: 10px; }
+.sch-table :is(th, td) { padding: 7px 0; overflow: hidden; text-align: right; }
+.sch-table :is(th, td):nth-child(2) { text-align: right; }
+.sch-table :is(.schedule-extra, .schedule-review) td:nth-child(2) { text-align: left; white-space: normal; padding-left: 10px; }
+.sch-table th:first-child { width: 17%; }
+.sch-table thead th { position: static; }
+@media (max-width: 480px) { .sch-table { font-size: 12px; letter-spacing: -0.01em; } }
 .summary-note { margin-left: auto; font-weight: 500; color: var(--muted); text-transform: none; letter-spacing: 0; white-space: nowrap; }
 .card-title .summary-chev { color: var(--muted); transition: transform 0.2s; }
 details[open] > summary .summary-chev { transform: rotate(90deg); }
-details > summary.card-title::-webkit-details-marker { display: none; }
 
 /* ---------- informe fiscal ---------- */
 .tax-blocks { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
@@ -795,6 +827,8 @@ details > summary.card-title::-webkit-details-marker { display: none; }
   bottom: calc(92px + var(--safe-bottom)); z-index: 60;
   display: flex; flex-direction: column; gap: 8px; width: min(440px, calc(100vw - 28px));
 }
+/* Con un modal abierto, arriba: abajo taparía el botón de guardar. */
+body:has(.modal-back) .toasts { top: calc(10px + var(--safe-top)); bottom: auto; }
 .toast {
   display: flex; align-items: center; gap: 10px;
   padding: 11px 12px 11px 14px; border-radius: 14px;
@@ -831,8 +865,7 @@ details > summary.card-title::-webkit-details-marker { display: none; }
   .btn-icon { width: 44px; height: 44px; }
   .total-updated { min-height: 36px; }
   .chart-toggle { min-height: 40px; }
-  .chart-options .seg, .range-picker .seg, .positions-head .seg { min-height: 36px; }
-  .seg-tabs .seg { min-height: 40px; }
+  .seg, .chart-options .seg, .range-picker .seg, .positions-head .seg, .seg-tabs .seg, .chip { min-height: 40px; }
   .btn-icon.sm { width: 40px; height: 40px; }
   .toast-close { width: 36px; height: 36px; }
   .btn-text { padding: 8px 0; }

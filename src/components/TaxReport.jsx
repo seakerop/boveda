@@ -3,6 +3,7 @@ import { useBoveda } from '../lib/store.jsx';
 import { taxCsv, taxReport, taxYears } from '../lib/ledger.js';
 import { fmtEurCents, fmtPct, fmtQty } from '../lib/format.js';
 import { fmtDate, todayStr } from '../lib/dates.js';
+import PageHead from './PageHead.jsx';
 import Icon from './Icon.jsx';
 
 async function shareOrDownload(text, name) {
@@ -76,10 +77,7 @@ export default function TaxReport() {
 
   // Es una pestaña de la barra de abajo: no lleva flecha de volver.
   const head = (
-    <div className="rep-head">
-      <h1 className="detail-title">Informe para la renta</h1>
-      <div className="detail-sub">Ventas, dividendos y alquileres de cada año</div>
-    </div>
+    <PageHead title="Informe para la renta" sub="Ventas, dividendos y alquileres de cada año" />
   );
 
   if (!years.length) {
@@ -162,7 +160,7 @@ export default function TaxReport() {
 
           {divs.gross > 0 && (
             <section className="card">
-              <div className="card-title">Dividendos</div>
+              <h2 className="card-title">Dividendos</h2>
               <Line label="Bruto" value={fmtEurCents(divs.gross)} strong />
               <Line label="Retenido en España" sub="A cuenta de tu renta" value={fmtEurCents(divs.whEs)} />
               <Line label="Retenido fuera" value={fmtEurCents(divs.whForeign)} />
@@ -188,7 +186,7 @@ export default function TaxReport() {
 
           {r.rents.gross > 0 && (
             <section className="card">
-              <div className="card-title">Alquileres</div>
+              <h2 className="card-title">Alquileres</h2>
               <Line label="Cobrado, bruto" value={fmtEurCents(r.rents.gross)} strong />
               {r.rents.withholding > 0 && <Line label="Retenido" value={fmtEurCents(r.rents.withholding)} />}
             </section>
@@ -196,7 +194,7 @@ export default function TaxReport() {
 
           {hasSales && (
             <section className="card">
-              <div className="card-title">Venta a venta</div>
+              <h2 className="card-title">Venta a venta</h2>
               {r.sales.map((s) => (
                 <div key={s.id} className="rep-row">
                   <div className="op-top">
@@ -236,7 +234,7 @@ export default function TaxReport() {
 
           {r.income.length > 0 && (
             <section className="card">
-              <div className="card-title">Cobro a cobro</div>
+              <h2 className="card-title">Cobro a cobro</h2>
               {r.income.map((x) => (
                 <div key={x.id} className="rep-row">
                   <div className="op-top">
@@ -267,7 +265,7 @@ export default function TaxReport() {
       )}
 
       <section className="card rep-helps">
-        <div className="card-title">Cómo se calcula</div>
+        <h2 className="card-title">Cómo se calcula</h2>
         <Help title="Por qué no coincide con tu precio medio">
           <p>
             Hacienda usa <strong>FIFO</strong>: lo primero que compraste es lo primero que vendes. La ficha de cada activo usa el
@@ -306,7 +304,7 @@ export default function TaxReport() {
             pagarías en España por esos dividendos según tu tipo medio.
           </p>
           <p>
-            El tope del convenio es en general el 15 % del bruto, también con Estados Unidos. Tu tipo medio sale de la
+            El tope del convenio es en general el 15% del bruto, también con Estados Unidos. Tu tipo medio sale de la
             declaración entera y la app no lo sabe: por eso pone «como máximo».
           </p>
           <p>

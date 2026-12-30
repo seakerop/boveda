@@ -6,9 +6,10 @@ import { frenchPayment } from '../lib/loan.js';
 import { fxAt, fxBase } from '../lib/ledger.js';
 import { SEGMENTS } from '../lib/portfolio.js';
 import { todayStr } from '../lib/dates.js';
-import useModal from './useModal.js';
 import Icon from './Icon.jsx';
+import Modal from './Modal.jsx';
 import NumberInput from './NumberInput.jsx';
+import SearchRow from './SearchRow.jsx';
 
 const SEG_COLOR = Object.fromEntries(SEGMENTS.map((s) => [s.key, s.color]));
 
@@ -24,9 +25,42 @@ const CURRENCIES = ['EUR', 'USD', 'GBP', 'CHF'];
 
 // initialType: abre ya en ese tipo (los atajos de la bóveda vacía).
 export default function AddAsset({ onClose, initialType = null }) {
-  const { mutate, data, notify } = useBoveda();
-  useModal(onClose);
   const [type, setType] = useState(initialType);
+  const info = TYPES.find((t) => t.key === type);
+  return (
+    <Modal
+      title={info ? `Añadir ${info.label.toLowerCase()}` : 'Añadir'}
+      onClose={onClose}
+      onBack={type ? () => setType(null) : null}
+      backLabel="Cambiar tipo"
+    >
+      {type ? (
+        // La clave: cada tipo empieza con el formulario en blanco.
+        <AddForm key={type} type={type} onClose={onClose} />
+      ) : (
+        <div className="type-grid">
+          {TYPES.map((t) => (
+            <button
+              key={t.key}
+              className="type-card"
+              style={{ '--seg': t.key === 'debt' ? 'var(--debt)' : SEG_COLOR[t.key] }}
+              onClick={() => setType(t.key)}
+            >
+              <span className="type-icon">
+                <Icon name={t.icon} size={20} />
+              </span>
+              <span className="type-label">{t.label}</span>
+              <span className="type-hint">{t.hint}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+function AddForm({ type, onClose }) {
+  const { mutate, data, notify } = useBoveda();
   const [query, setQuery] = useState('');
   const [results, setResults] = useState([]);
   const [searching, setSearching] = useState(false);
@@ -61,7 +95,7 @@ export default function AddAsset({ onClose, initialType = null }) {
   const [linkedId, setLinkedId] = useState('');
 
   useEffect(() => {
-    if (!type || (type !== 'crypto' && type !== 'stock')) return;
+    if (type !== 'crypto' && type !== 'stock') return;
     clearTimeout(timer.current);
     if (query.trim().length < 2) {
       setResults([]);
@@ -86,6 +120,7 @@ export default function AddAsset({ onClose, initialType = null }) {
     return () => clearTimeout(timer.current);
   }, [query, type]);
 
+  // Otro activo del mismo tipo: la fecha y la cantidad ya escritas se quedan.
   function reset() {
     pickSeq.current++;
     setQuoteState('idle');
@@ -185,7 +220,7 @@ export default function AddAsset({ onClose, initialType = null }) {
       }
       return d;
     });
-    notify(`${asset.name} añadido`, { kind: 'ok' });
+    notify(`Añadido: ${asset.name}`, { kind: 'ok' });
     onClose();
   }
 
@@ -228,285 +263,247 @@ export default function AddAsset({ onClose, initialType = null }) {
       });
       return d;
     });
-    notify(`${name.trim()} añadido`, { kind: 'ok' });
+    notify(`Añadido: ${name.trim()}`, { kind: 'ok' });
     onClose();
   }
 
   const isDebt = type === 'debt';
-  const showForm = type && !isDebt && (!isMarket || picked);
+  const showForm = !isDebt && (!isMarket || picked);
   const homes = (data?.assets || []).filter((a) => a.type === 'realestate');
   const debtTerm = (parseInt(years || '0', 10) || 0) * 12 + (parseInt(months || '0', 10) || 0);
   const pPrincipal = parseNum(qty, { money: true });
   const pTin = parseNum(tin);
   const debtPreview = pPrincipal > 0 && pTin >= 0 && debtTerm > 0 ? frenchPayment(pPrincipal, pTin, debtTerm) : null;
-  const typeInfo = TYPES.find((t) => t.key === type);
   const curLabel = !txCur ? 'divisa del activo' : txCur === 'EUR' ? '€' : txCur === 'GBp' || txCur === 'GBX' ? 'peniques, GBp' : txCur;
 
   return (
-    <div className="modal-back" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label="Añadir">
-        <div className="modal-head">
-          {type ? (
-            <button className="btn-icon" aria-label="Cambiar tipo" onClick={() => { setType(null); reset(); }}>
-              <Icon name="back" />
-            </button>
-          ) : null}
-          <h2>{typeInfo ? `Añadir ${typeInfo.label.toLowerCase()}` : 'Añadir'}</h2>
-          <button className="btn-icon" aria-label="Cerrar" onClick={onClose}>
-            <Icon name="close" />
-          </button>
-        </div>
-
-        {!type && (
-          <div className="type-grid">
-            {TYPES.map((t) => (
-              <button
-                key={t.key}
-                className="type-card"
-                style={{ '--seg': t.key === 'debt' ? 'var(--debt)' : SEG_COLOR[t.key] }}
-                onClick={() => setType(t.key)}
-              >
-                <span className="type-icon">
-                  <Icon name={t.icon} size={20} />
-                </span>
-                <span className="type-label">{t.label}</span>
-                <span className="type-hint">{t.hint}</span>
-              </button>
+    <>
+      {isMarket && !picked && (
+        <div className="search-block">
+          <input
+            autoFocus
+            placeholder={type === 'crypto' ? 'Busca: bitcoin, ethereum…' : 'Busca: Apple, MSCI World, TEF.MC…'}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            aria-label="Buscar activo"
+          />
+          {searching && <div className="muted" role="status">Buscando…</div>}
+          {!searching && !err && query.trim().length >= 2 && searched === query.trim() && !results.length && (
+            <div className="muted" role="status">Nada con ese nombre. Prueba con el símbolo (por ejemplo, TEF.MC).</div>
+          )}
+          <div className="search-results">
+            {results.map((r) => (
+              <SearchRow key={(r.cgId || r.ySymbol) + r.symbol} r={r} onPick={pick} />
             ))}
           </div>
-        )}
+          {err && <div className="form-err" role="alert">{err}</div>}
+        </div>
+      )}
 
-        {isMarket && !picked && (
-          <div className="search-block">
-            <input
-              autoFocus
-              placeholder={type === 'crypto' ? 'Busca: bitcoin, ethereum…' : 'Busca: Apple, MSCI World, TEF.MC…'}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              aria-label="Buscar activo"
-            />
-            {searching && <div className="muted" role="status">Buscando…</div>}
-            {!searching && !err && query.trim().length >= 2 && searched === query.trim() && !results.length && (
-              <div className="muted" role="status">Nada con ese nombre. Prueba con el símbolo (por ejemplo, TEF.MC).</div>
-            )}
-            <div className="search-results">
-              {results.map((r) => (
-                <button key={(r.cgId || r.ySymbol) + r.symbol} className="search-row" onClick={() => pick(r)}>
-                  <span className="search-sym">{r.symbol}</span>
-                  <span className="search-name">{r.name}</span>
-                  <span className="search-detail">{r.detail}</span>
-                </button>
-              ))}
+      {showForm && (
+        <div className="form-block">
+          {isMarket ? (
+            <div className="picked-row">
+              <strong>{picked.symbol}</strong> <span className="search-name">{picked.name}</span>
+              <button className="btn-text" onClick={reset}>
+                Cambiar
+              </button>
             </div>
-            {err && <div className="form-err" role="alert">{err}</div>}
-          </div>
-        )}
-
-        {showForm && (
-          <div className="form-block">
-            {isMarket ? (
-              <div className="picked-row">
-                <strong>{picked.symbol}</strong> <span className="search-name">{picked.name}</span>
-                <button className="btn-text" onClick={reset}>
-                  Cambiar
-                </button>
-              </div>
-            ) : (
-              <label>
-                {type === 'cash' ? 'Nombre de la cuenta' : 'Nombre del inmueble'}
-                <input
-                  autoFocus
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder={type === 'cash' ? 'Cuenta ING' : 'Piso Calle Mayor'}
-                />
-              </label>
-            )}
-
+          ) : (
             <label>
-              Fecha de {type === 'cash' ? 'apertura' : 'compra'}
-              <input type="date" value={date} max={todayStr()} onChange={(e) => setDate(e.target.value)} />
+              {type === 'cash' ? 'Nombre de la cuenta' : 'Nombre del inmueble'}
+              <input
+                autoFocus
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder={type === 'cash' ? 'Cuenta ING' : 'Piso Calle Mayor'}
+              />
             </label>
+          )}
 
-            {type === 'cash' && (
-              <div className="field-pair">
+          <label>
+            Fecha de {type === 'cash' ? 'apertura' : 'compra'}
+            <input type="date" value={date} max={todayStr()} onChange={(e) => setDate(e.target.value)} />
+          </label>
+
+          {type === 'cash' && (
+            <div className="field-pair">
+              <label>
+                Divisa
+                <select value={currency} onChange={(e) => setCurrency(e.target.value)}>
+                  {CURRENCIES.map((c) => (
+                    <option key={c}>{c}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Saldo inicial
+                <NumberInput value={qty} onChange={setQty} placeholder="1.000" />
+              </label>
+            </div>
+          )}
+
+          {type === 'realestate' && (
+            <>
+              <label>
+                Precio de compra (€)
+                <NumberInput value={price} onChange={setPrice} placeholder="200.000" />
+              </label>
+              <label>
+                Gastos de compra (€, opcional)
+                <NumberInput value={fee} onChange={setFee} placeholder="20.000" />
+                <span className="field-hint">Impuestos, notaría, registro, gestoría: suman al coste.</span>
+              </label>
+              <label>
+                Valoración actual (€, opcional)
+                <NumberInput value={valuation} onChange={setValuation} placeholder="230.000" />
+              </label>
+            </>
+          )}
+
+          {isMarket && (
+            <>
+              {type === 'stock' && quoteState === 'error' && (
                 <label>
-                  Divisa
-                  <select value={currency} onChange={(e) => setCurrency(e.target.value)}>
-                    {CURRENCIES.map((c) => (
-                      <option key={c}>{c}</option>
+                  Divisa en la que cotiza
+                  <select value={priceCur} onChange={(e) => setPriceCur(e.target.value)}>
+                    <option value="">Elige…</option>
+                    {['EUR', 'USD', 'GBP', 'GBp', 'CHF', 'CAD', 'JPY'].map((c) => (
+                      <option key={c} value={c}>
+                        {c === 'GBp' ? 'GBp (peniques, Londres)' : c}
+                      </option>
                     ))}
+                  </select>
+                  <span className="field-hint">No he podido consultar la cotización: dime en qué moneda está el precio.</span>
+                </label>
+              )}
+              <label>
+                Cantidad
+                <NumberInput value={qty} onChange={setQty} placeholder={type === 'crypto' ? '0,05' : '10'} />
+              </label>
+              <label>
+                Precio por unidad ({curLabel})
+                <NumberInput value={price} onChange={setPrice} placeholder={type === 'crypto' ? '60.000' : '150'} />
+                {quoteState === 'ok' && (
+                  <span className="field-hint">Prerrellenado con el precio de hoy. Si compraste otro día, pon el de aquel día.</span>
+                )}
+                {quoteState === 'loading' && <span className="field-hint">Consultando el precio de hoy…</span>}
+              </label>
+              <label>
+                Comisión ({curLabel}, opcional)
+                <NumberInput value={fee} onChange={setFee} placeholder="1,50" />
+              </label>
+            </>
+          )}
+
+          {isMarket && nQty > 0 && nPrice > 0 && (
+            <div className="op-total">
+              Vas a registrar una compra de{' '}
+              <strong>{fmtPrice(nQty * nPrice + (nFee || 0), txCur || 'EUR')}</strong>
+              {txCur && txCur !== 'EUR' && fxDay > 0 && <> (≈ {fmtEur((nQty * nPrice + (nFee || 0)) * fxDay)})</>} por{' '}
+              {fmtQty(nQty)} unidades. Si esa cifra no cuadra con lo que invertiste, revisa cantidad y precio.
+            </div>
+          )}
+          {err && <div className="form-err" role="alert">{err}</div>}
+          <button className="btn btn-primary" onClick={save}>
+            Guardar
+          </button>
+        </div>
+      )}
+      {isDebt && (
+        <div className="form-block">
+          <label>
+            Nombre del préstamo
+            <input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Hipoteca casa" />
+          </label>
+          <label>
+            Capital pendiente hoy (€)
+            <NumberInput value={qty} onChange={setQty} placeholder="142.000" />
+            <span className="field-hint">Lo que te queda por pagar ahora, no lo que pediste al principio.</span>
+          </label>
+          <div className="field-group">
+            <span className="field-label">Tipo de interés</span>
+            <div className="seg-group seg-full">
+              <button
+                type="button"
+                className={rateType === 'fixed' ? 'seg seg-on' : 'seg'}
+                aria-pressed={rateType === 'fixed'}
+                onClick={() => setRateType('fixed')}
+              >
+                Fijo
+              </button>
+              <button
+                type="button"
+                className={rateType === 'variable' ? 'seg seg-on' : 'seg'}
+                aria-pressed={rateType === 'variable'}
+                onClick={() => setRateType('variable')}
+              >
+                Variable (euríbor)
+              </button>
+            </div>
+          </div>
+          <label>
+            {rateType === 'variable' ? 'Tipo aplicado actual (%, está en tu última carta de revisión)' : 'TIN (% anual)'}
+            <NumberInput value={tin} onChange={setTin} placeholder={rateType === 'variable' ? '3,35' : '2,10'} suffix="%" />
+          </label>
+          {rateType === 'variable' && (
+            <>
+              <label>
+                Diferencial sobre el euríbor 12M
+                <NumberInput value={spread} onChange={setSpread} placeholder="0,55" suffix="%" />
+              </label>
+              <div className="field-pair pair-review">
+                <label>
+                  Revisión cada
+                  <select value={reviewMonths} onChange={(e) => setReviewMonths(e.target.value)}>
+                    <option value="6">6 meses</option>
+                    <option value="12">12 meses</option>
                   </select>
                 </label>
                 <label>
-                  Saldo inicial
-                  <NumberInput value={qty} onChange={setQty} placeholder="1.000" />
+                  Próxima revisión
+                  <input type="month" value={nextReview} onChange={(e) => setNextReview(e.target.value)} />
                 </label>
               </div>
-            )}
-
-            {type === 'realestate' && (
-              <>
-                <label>
-                  Precio de compra (€)
-                  <NumberInput value={price} onChange={setPrice} placeholder="200.000" />
-                </label>
-                <label>
-                  Gastos de compra (€, opcional)
-                  <NumberInput value={fee} onChange={setFee} placeholder="20.000" />
-                  <span className="field-hint">Impuestos, notaría, registro, gestoría: suman al coste.</span>
-                </label>
-                <label>
-                  Valoración actual (€, opcional)
-                  <NumberInput value={valuation} onChange={setValuation} placeholder="230.000" />
-                </label>
-              </>
-            )}
-
-            {isMarket && (
-              <>
-                {type === 'stock' && quoteState === 'error' && (
-                  <label>
-                    Divisa en la que cotiza
-                    <select value={priceCur} onChange={(e) => setPriceCur(e.target.value)}>
-                      <option value="">Elige…</option>
-                      {['EUR', 'USD', 'GBP', 'GBp', 'CHF', 'CAD', 'JPY'].map((c) => (
-                        <option key={c} value={c}>
-                          {c === 'GBp' ? 'GBp (peniques, Londres)' : c}
-                        </option>
-                      ))}
-                    </select>
-                    <span className="field-hint">No he podido consultar la cotización: dime en qué moneda está el precio.</span>
-                  </label>
-                )}
-                <label>
-                  Cantidad
-                  <NumberInput value={qty} onChange={setQty} placeholder="0,05" />
-                </label>
-                <label>
-                  Precio por unidad ({curLabel})
-                  <NumberInput value={price} onChange={setPrice} placeholder="60.000" />
-                  {quoteState === 'ok' && (
-                    <span className="field-hint">Prerrellenado con el precio de hoy. Si compraste otro día, pon el de aquel día.</span>
-                  )}
-                  {quoteState === 'loading' && <span className="field-hint">Consultando el precio de hoy…</span>}
-                </label>
-                <label>
-                  Comisión ({curLabel}, opcional)
-                  <NumberInput value={fee} onChange={setFee} placeholder="1,50" />
-                </label>
-              </>
-            )}
-
-            {isMarket && nQty > 0 && nPrice > 0 && (
-              <div className="op-total">
-                Vas a registrar una compra de{' '}
-                <strong>{fmtPrice(nQty * nPrice + (nFee || 0), txCur || 'EUR')}</strong>
-                {txCur && txCur !== 'EUR' && fxDay > 0 && <> (≈ {fmtEur((nQty * nPrice + (nFee || 0)) * fxDay)})</>} por{' '}
-                {fmtQty(nQty)} unidades. Si esa cifra no cuadra con lo que invertiste, revisa cantidad y precio.
-              </div>
-            )}
-            {err && <div className="form-err" role="alert">{err}</div>}
-            <button className="btn btn-primary" onClick={save}>
-              Guardar
-            </button>
+            </>
+          )}
+          <div className="field-pair">
+            <label>
+              Plazo restante: años
+              <input type="number" min="0" max="40" inputMode="numeric" value={years} onChange={(e) => setYears(e.target.value)} placeholder="22" />
+            </label>
+            <label>
+              y meses
+              <input type="number" min="0" max="11" inputMode="numeric" value={months} onChange={(e) => setMonths(e.target.value)} placeholder="6" />
+            </label>
           </div>
-        )}
-        {isDebt && (
-          <div className="form-block">
-            <label>
-              Nombre del préstamo
-              <input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Hipoteca casa" />
-            </label>
-            <label>
-              Capital pendiente hoy (€)
-              <NumberInput value={qty} onChange={setQty} placeholder="142.000" />
-              <span className="field-hint">Lo que te queda por pagar ahora, no lo que pediste al principio.</span>
-            </label>
-            <div className="field-group">
-              <span className="field-label">Tipo de interés</span>
-              <div className="seg-group seg-full">
-                <button
-                  type="button"
-                  className={rateType === 'fixed' ? 'seg seg-on' : 'seg'}
-                  aria-pressed={rateType === 'fixed'}
-                  onClick={() => setRateType('fixed')}
-                >
-                  Fijo
-                </button>
-                <button
-                  type="button"
-                  className={rateType === 'variable' ? 'seg seg-on' : 'seg'}
-                  aria-pressed={rateType === 'variable'}
-                  onClick={() => setRateType('variable')}
-                >
-                  Variable (euríbor)
-                </button>
-              </div>
+          <label>
+            Día del mes en que se cobra la cuota (1–28)
+            <input type="number" min="1" max="28" inputMode="numeric" value={payDay} onChange={(e) => setPayDay(e.target.value)} />
+          </label>
+          <label>
+            Ligado a un inmueble
+            <select value={linkedId} onChange={(e) => setLinkedId(e.target.value)}>
+              <option value="">Ninguno</option>
+              {homes.map((h) => (
+                <option key={h.id} value={h.id}>
+                  {h.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          {debtPreview != null && (
+            <div className="op-total">
+              Cuota resultante: <strong>{fmtEur(debtPreview)}/mes</strong> durante {debtTerm} meses. Si no coincide con
+              tu cuota real, revisa capital, TIN o plazo.
             </div>
-            <label>
-              {rateType === 'variable' ? 'Tipo aplicado actual (%, está en tu última carta de revisión)' : 'TIN (% anual)'}
-              <NumberInput value={tin} onChange={setTin} placeholder={rateType === 'variable' ? '3,35' : '2,10'} suffix="%" />
-            </label>
-            {rateType === 'variable' && (
-              <>
-                <label>
-                  Diferencial sobre el euríbor 12M
-                  <NumberInput value={spread} onChange={setSpread} placeholder="0,55" suffix="%" />
-                </label>
-                <div className="field-pair">
-                  <label>
-                    Revisión cada
-                    <select value={reviewMonths} onChange={(e) => setReviewMonths(e.target.value)}>
-                      <option value="6">6 meses</option>
-                      <option value="12">12 meses</option>
-                    </select>
-                  </label>
-                  <label>
-                    Próxima revisión
-                    <input type="month" value={nextReview} onChange={(e) => setNextReview(e.target.value)} />
-                  </label>
-                </div>
-              </>
-            )}
-            <div className="field-pair">
-              <label>
-                Plazo restante: años
-                <input type="number" min="0" max="40" inputMode="numeric" value={years} onChange={(e) => setYears(e.target.value)} placeholder="22" />
-              </label>
-              <label>
-                y meses
-                <input type="number" min="0" max="11" inputMode="numeric" value={months} onChange={(e) => setMonths(e.target.value)} placeholder="6" />
-              </label>
-            </div>
-            <label>
-              Día del mes en que se cobra la cuota (1–28)
-              <input type="number" min="1" max="28" inputMode="numeric" value={payDay} onChange={(e) => setPayDay(e.target.value)} />
-            </label>
-            <label>
-              Ligado a un inmueble
-              <select value={linkedId} onChange={(e) => setLinkedId(e.target.value)}>
-                <option value="">Ninguno</option>
-                {homes.map((h) => (
-                  <option key={h.id} value={h.id}>
-                    {h.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {debtPreview != null && (
-              <div className="op-total">
-                Cuota resultante: <strong>{fmtEur(debtPreview)}/mes</strong> durante {debtTerm} meses. Si no coincide con
-                tu cuota real, revisa capital, TIN o plazo.
-              </div>
-            )}
-            {err && <div className="form-err" role="alert">{err}</div>}
-            <button className="btn btn-primary" onClick={saveDebt}>
-              Guardar
-            </button>
-          </div>
-        )}
-      </div>
-    </div>
+          )}
+          {err && <div className="form-err" role="alert">{err}</div>}
+          <button className="btn btn-primary" onClick={saveDebt}>
+            Guardar
+          </button>
+        </div>
+      )}
+    </>
   );
 }

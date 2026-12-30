@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react';
 import { useBoveda } from '../lib/store.jsx';
 import { euriborMap, loanState, paymentBeforeReview, simulateExtra, todayStr } from '../lib/loan.js';
-import { fmtEur, fmtRate, money, moneySigned, parseNum } from '../lib/format.js';
+import { fmtEur, fmtPct, money, moneySigned, parseNum } from '../lib/format.js';
 import { fmtDate, fmtMonthYear } from '../lib/dates.js';
-import useModal from './useModal.js';
 import Icon from './Icon.jsx';
+import Modal from './Modal.jsx';
 import NumberInput from './NumberInput.jsx';
+import PageHead from './PageHead.jsx';
 
 const fmtMonths = (m) => {
   if (m <= 0) return '0 meses';
@@ -17,8 +18,7 @@ const fmtMonths = (m) => {
 };
 
 function RegisterModal({ debt, onClose }) {
-  const { data, mutate, notify } = useBoveda();
-  useModal(onClose);
+  const { data, mutate, notify, privacy } = useBoveda();
   const [date, setDate] = useState(todayStr());
   const [amount, setAmount] = useState('');
   const [mode, setMode] = useState('plazo');
@@ -29,7 +29,9 @@ function RegisterModal({ debt, onClose }) {
     if (!date || date > todayStr()) return setErr('Fecha no válida.');
     if (date < debt.startDate) return setErr(`La fecha es anterior al alta del préstamo (${fmtDate(debt.startDate)}).`);
     const pending = loanState(debt, data.debtEvents, null, { euribor: euriborMap(data.euriborCache) }, date).balance;
-    if (n > pending + 0.01) return setErr(`En esa fecha solo quedaban ${fmtEur(pending)} por pagar.`);
+    if (n > pending + 0.01) {
+      return setErr(privacy === 'normal' ? `En esa fecha solo quedaban ${fmtEur(pending)} por pagar.` : 'Es más de lo que quedaba por pagar en esa fecha.');
+    }
     mutate((d) => {
       d.debtEvents.push({ id: crypto.randomUUID(), debtId: debt.id, date, amount: n, mode });
       return d;
@@ -38,39 +40,31 @@ function RegisterModal({ debt, onClose }) {
     onClose();
   }
   return (
-    <div className="modal-back" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label="Registrar amortización">
-        <div className="modal-head">
-          <h2>Registrar amortización</h2>
-          <button className="btn-icon" aria-label="Cerrar" onClick={onClose}>
-            <Icon name="close" />
-          </button>
-        </div>
-        <div className="form-block">
-          <label>
-            Fecha
-            <input type="date" value={date} min={debt.startDate} max={todayStr()} onChange={(e) => setDate(e.target.value)} />
-          </label>
-          <label>
-            Importe (€)
-            <NumberInput value={amount} onChange={setAmount} autoFocus placeholder="5.000" />
-          </label>
-          <div className="field-group">
-            <span className="field-label">Qué elegiste en el banco</span>
-            <div className="seg-group seg-full">
-              <button className={mode === 'plazo' ? 'seg seg-on' : 'seg'} aria-pressed={mode === 'plazo'} onClick={() => setMode('plazo')}>
-                Reducir plazo
-              </button>
-              <button className={mode === 'cuota' ? 'seg seg-on' : 'seg'} aria-pressed={mode === 'cuota'} onClick={() => setMode('cuota')}>
-                Reducir cuota
-              </button>
-            </div>
+    <Modal title="Registrar amortización" onClose={onClose}>
+      <div className="form-block">
+        <label>
+          Fecha
+          <input type="date" value={date} min={debt.startDate} max={todayStr()} onChange={(e) => setDate(e.target.value)} />
+        </label>
+        <label>
+          Importe (€)
+          <NumberInput value={amount} onChange={setAmount} autoFocus placeholder="5.000" />
+        </label>
+        <div className="field-group">
+          <span className="field-label">Qué elegiste en el banco</span>
+          <div className="seg-group seg-full">
+            <button className={mode === 'plazo' ? 'seg seg-on' : 'seg'} aria-pressed={mode === 'plazo'} onClick={() => setMode('plazo')}>
+              Reducir plazo
+            </button>
+            <button className={mode === 'cuota' ? 'seg seg-on' : 'seg'} aria-pressed={mode === 'cuota'} onClick={() => setMode('cuota')}>
+              Reducir cuota
+            </button>
           </div>
-          {err && <div className="form-err" role="alert">{err}</div>}
-          <button className="btn btn-primary" onClick={save}>Guardar</button>
         </div>
+        {err && <div className="form-err" role="alert">{err}</div>}
+        <button className="btn btn-primary" onClick={save}>Guardar</button>
       </div>
-    </div>
+    </Modal>
   );
 }
 
@@ -101,6 +95,143 @@ function ScenarioCard({ title, sc, best, privacy }) {
         <strong>{fmtMonthYear(sc.endDate)}</strong>
       </div>
     </div>
+  );
+}
+
+// De qué se compone el préstamo: lo devuelto, lo que falta y los intereses que quedan.
+function LoanBar({ debt, st, privacy }) {
+  const parts = [
+    { key: 'paid', label: 'Pagado desde el alta', v: Math.max(0, debt.principal - st.balance) },
+    { key: 'left', label: 'Capital pendiente', v: st.balance },
+    { key: 'interest', label: 'Intereses por pagar', v: st.interestRemaining },
+  ];
+  const total = parts.reduce((s, p) => s + p.v, 0);
+  const pct = (v) => (total > 0 ? (v / total) * 100 : 0);
+  const hide = privacy === 'hidden';
+  return (
+    <>
+      <div className="loan-bar" aria-hidden="true">
+        {!hide && parts.map((p) => p.v > 0 && <span key={p.key} className={`loan-${p.key}`} style={{ width: `${pct(p.v)}%` }} />)}
+      </div>
+      <ul className="loan-legend">
+        {parts.map((p) => (
+          <li key={p.key}>
+            <span>
+              <i className={`loan-${p.key}`} aria-hidden="true" /> {p.label}
+            </span>
+            <strong>{privacy === 'percent' ? fmtPct(Math.round(pct(p.v) * 10) / 10, false) : money(p.v, privacy)}</strong>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+// Sin el símbolo del euro, que en una tabla estrecha no cabe en cada celda.
+const cell = (v) => fmtEur(v).replace(/\s?€/, '');
+const count = (k) => `${k} ${k === 1 ? 'cuota' : 'cuotas'}`;
+const paidRows = (rows) => rows.filter((r) => r.kind === 'cuota').length;
+
+function byYear(rows) {
+  const years = [];
+  for (const r of rows) {
+    const y = r.date.slice(0, 4);
+    if (years.at(-1)?.year !== y) years.push({ year: y, rows: [] });
+    years.at(-1).rows.push(r);
+  }
+  return years;
+}
+
+function ScheduleYear({ year, rows, open }) {
+  const cuotas = rows.filter((r) => r.kind === 'cuota');
+  const interest = cuotas.reduce((s, r) => s + r.interest, 0);
+  return (
+    <details className="sch-year" open={open}>
+      <summary>
+        <Icon name="chevron" size={14} />
+        <strong>{year}</strong>
+        <span className="sch-sum">
+          <span>{count(cuotas.length)}</span>
+          <span>intereses {fmtEur(interest)}</span>
+        </span>
+      </summary>
+      <table className="schedule sch-table">
+        <thead>
+          <tr><th>Día</th><th>Cuota</th><th>Interés</th><th>Capital</th><th>Queda</th></tr>
+        </thead>
+        <tbody>
+          {rows.map((r, i) => {
+            const day = fmtDate(r.date).replace(/ \d{4}$/, '');
+            if (r.kind === 'cuota') {
+              return (
+                <tr key={i}>
+                  <td>{day}</td>
+                  <td>{cell(r.payment)}</td>
+                  <td>{cell(r.interest)}</td>
+                  <td>{cell(r.principal + r.extra)}</td>
+                  <td>{cell(r.balance)}</td>
+                </tr>
+              );
+            }
+            return (
+              <tr key={i} className={r.kind === 'extra' ? 'schedule-extra' : 'schedule-review'}>
+                <td>{day}</td>
+                <td colSpan={3}>
+                  {r.kind === 'extra'
+                    ? `Amortizas ${fmtEur(r.extra)}`
+                    : `Revisión al ${fmtPct(r.tin, false)}: ${fmtEur(r.payment)}/mes`}
+                </td>
+                <td>{cell(r.balance)}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </details>
+  );
+}
+
+// Cuadro de amortización: desde la próxima cuota y por años. Lo ya pagado, plegado.
+function Schedule({ rows, show }) {
+  const today = todayStr();
+  const past = rows.filter((r) => r.date <= today);
+  const next = rows.filter((r) => r.date > today);
+  const years = byYear(next);
+  return (
+    <section className="card">
+      <details>
+        <summary className="sch-head">
+          <h2 className="card-title">
+            Cuadro de amortización
+            <Icon name="chevron" size={15} className="summary-chev" />
+          </h2>
+          <span className="summary-note">
+            Quedan {count(paidRows(next))}
+            {paidRows(past) > 0 && ` · ${paidRows(past)} ${paidRows(past) === 1 ? 'pagada' : 'pagadas'}`}
+          </span>
+        </summary>
+        {show ? (
+          <div className="sch">
+            {past.length > 0 && (
+              <details className="sch-past">
+                <summary>
+                  <Icon name="chevron" size={14} /> Ver lo ya pagado
+                </summary>
+                {byYear(past).map((y) => (
+                  <ScheduleYear key={y.year} {...y} />
+                ))}
+              </details>
+            )}
+            {years.map((y, i) => (
+              <ScheduleYear key={y.year} {...y} open={i === 0} />
+            ))}
+            <p className="chart-note">Importes en euros. Los de 1.000 o más van sin céntimos.</p>
+          </div>
+        ) : (
+          <p className="chart-note">Muestra las cifras para ver las cuotas.</p>
+        )}
+      </details>
+    </section>
   );
 }
 
@@ -137,10 +268,8 @@ export default function DebtDetail({ debtId, onBack }) {
 
   if (!debt || !st) return null;
   const linked = debt.linkedAssetId ? data.assets.find((a) => a.id === debt.linkedAssetId) : null;
-  const hidePct = privacy === 'hidden';
   const before = st.nextReview ? paymentBeforeReview(st) : null;
   const reviewDiff = before != null ? st.nextReview.payment - before : null;
-  const futureRows = st.rows.filter((r) => r.date > todayStr());
 
   function delEvent(ev) {
     mutate((d) => {
@@ -163,7 +292,7 @@ export default function DebtDetail({ debtId, onBack }) {
       d.debtEvents = d.debtEvents.filter((e) => e.debtId !== debtId);
       return d;
     });
-    notify(`${debt.name} eliminado`, {
+    notify(`Eliminado: ${debt.name}`, {
       undo: () =>
         mutate((d) => {
           if (d.debts.some((x) => x.id === debtId)) return d;
@@ -177,187 +306,139 @@ export default function DebtDetail({ debtId, onBack }) {
 
   return (
     <div className="detail">
-      <div className="detail-head">
-        <button className="btn-icon" aria-label="Volver" onClick={onBack}>
-          <Icon name="back" />
-        </button>
-        <span className="avatar avatar-debt avatar-lg" aria-hidden="true">
-          <Icon name="bank" size={19} />
-        </span>
-        <div className="detail-titles">
-          <div className="detail-title">{debt.name}</div>
-          <div className="detail-sub">
-            {debt.rate.type === 'variable' ? `Euríbor + ${fmtRate(debt.rate.spread)}` : 'Tipo fijo'}
-            {linked ? ` · ${linked.name}` : ''}
-          </div>
-        </div>
-      </div>
-
-      <section className="card">
-        <div className="stat-hero">
-          <div className="stat-label">Capital pendiente</div>
-          <div className="stat-hero-value">−{money(st.balance, privacy)}</div>
-        </div>
-        <div className="stats-grid">
-          <div className="stat">
-            <div className="stat-label">Cuota</div>
-            <div className="stat-value">{st.currentPayment != null ? `${money(st.currentPayment, privacy)}/mes` : '—'}</div>
-            <div className="stat-sub">El día {debt.paymentDay} de cada mes</div>
-          </div>
-          <div className="stat">
-            <div className="stat-label">Te queda</div>
-            <div className="stat-value">{fmtMonths(st.remainingMonths)}</div>
-            <div className="stat-sub">Fin en {fmtMonthYear(st.endDate)}</div>
-          </div>
-          <div className="stat">
-            <div className="stat-label">{debt.rate.type === 'variable' ? 'Tipo actual' : 'TIN'}</div>
-            <div className="stat-value">{fmtRate(debt.rate.type === 'variable' ? st.currentTin : debt.rate.tin)}</div>
-            {debt.rate.type === 'variable' && <div className="stat-sub">Se revisa cada {debt.rate.reviewMonths} meses</div>}
-          </div>
-          <div className="stat">
-            <div className="stat-label">Intereses por pagar</div>
-            <div className="stat-value">{money(st.interestRemaining, privacy)}</div>
-          </div>
-        </div>
-        <div className="debt-progress big" title={hidePct ? undefined : `${Math.round(st.progress * 100)}% amortizado desde el alta`}>
-          <div style={{ width: hidePct ? 0 : `${Math.min(100, Math.round(st.progress * 100))}%` }} />
-        </div>
-        <div className="chart-note">
-          {!hidePct && `${Math.round(st.progress * 100)}% amortizado desde el alta · `}próxima cuota el {fmtDate(st.nextPaymentDate)}
-        </div>
-        {debt.rate.type === 'variable' && st.nextReview && (
-          <div className="op-total" style={{ marginTop: 12 }}>
-            Próxima revisión el <strong>{fmtDate(st.nextReview.date)}</strong>: con el euríbor de hoy el tipo pasaría
-            al <strong>{fmtRate(st.nextReview.tin)}</strong> y la cuota a{' '}
-            <strong>{money(st.nextReview.payment, privacy)}/mes</strong>
-            {reviewDiff != null && Math.abs(reviewDiff) >= 0.5 && privacy === 'normal' && (
-              <span className={reviewDiff > 0 ? 'down' : 'up'}> ({moneySigned(reviewDiff, privacy)} al mes)</span>
-            )}
-            .
-          </div>
-        )}
-      </section>
-
-      <section className="card sim-section">
-        <div className="card-title">Simulador de amortización anticipada</div>
-        <div className="sim-inputs">
-          <NumberInput
-            placeholder="¿Cuánto quieres amortizar?"
-            value={amount}
-            onChange={setAmount}
-            suffix="€"
-            aria-label="Importe a amortizar"
-          />
-          <div className="seg-group seg-full">
-            <button className={!recurring ? 'seg seg-on' : 'seg'} aria-pressed={!recurring} onClick={() => setRecurring(false)}>Aportación única</button>
-            <button className={recurring ? 'seg seg-on' : 'seg'} aria-pressed={recurring} onClick={() => setRecurring(true)}>Todos los meses</button>
-          </div>
-        </div>
-        {sim ? (
-          <>
-            <div className="sim-grid">
-              <ScenarioCard title="Reducir cuota" sc={sim.cuota} best={bestKey === 'cuota'} privacy={privacy} />
-              <ScenarioCard title="Reducir plazo" sc={sim.plazo} best={bestKey === 'plazo'} privacy={privacy} />
-            </div>
-            <div className="sim-note">
-              {recurring ? (
-                <>Aportando <strong>{money(nAmount, privacy)}</strong> extra cada mes desde ahora.</>
-              ) : (
-                <>Aportación única de <strong>{money(nAmount, privacy)}</strong> hoy.</>
-              )}{' '}
-              Para comparar: sin tocar nada pagarías{' '}
-              <strong>{money(st.interestRemaining, privacy)}</strong> de intereses y acabarías en{' '}
-              <strong>{fmtMonthYear(st.endDate)}</strong>.
-            </div>
-          </>
-        ) : (
-          <div className="muted">Escribe un importe y compara qué te conviene más.</div>
-        )}
-      </section>
-
-      <div className="detail-actions">
-        <button className="btn btn-primary" onClick={() => setModal(true)}>
-          <Icon name="plus" size={18} /> Registrar amortización real
-        </button>
-      </div>
-
-      {events.length > 0 && (
+      <PageHead
+        title={debt.name}
+        sub={[debt.rate.type === 'variable' ? `Euríbor + ${fmtPct(debt.rate.spread, false)}` : 'Tipo fijo', linked?.name].filter(Boolean).join(' · ')}
+        onBack={onBack}
+        avatar={
+          <span className="avatar avatar-debt avatar-lg" aria-hidden="true">
+            <Icon name="bank" size={19} />
+          </span>
+        }
+      />
+      <div className="detail-cols debt-cols">
         <section className="card">
-          <div className="card-title">Amortizaciones hechas</div>
-          {realSavings && (
-            <div className="op-total" style={{ marginBottom: 10 }}>
-              Con estas aportaciones ya has ahorrado{' '}
-              <strong className="up">{money(realSavings.interest, privacy)}</strong> en intereses
-              {realSavings.months > 0 && <> y te has quitado <strong>{fmtMonths(realSavings.months)}</strong></>}.
+          <div className="stat-hero">
+            <div className="stat-label">Capital pendiente</div>
+            <div className="stat-hero-value">−{money(st.balance, privacy)}</div>
+          </div>
+          <div className="stats-grid">
+            <div className="stat">
+              <div className="stat-label">Cuota</div>
+              <div className="stat-value">{st.currentPayment != null ? `${money(st.currentPayment, privacy)}/mes` : '—'}</div>
+              <div className="stat-sub">El día {debt.paymentDay} de cada mes</div>
+            </div>
+            <div className="stat">
+              <div className="stat-label">Te queda</div>
+              <div className="stat-value">{fmtMonths(st.remainingMonths)}</div>
+              <div className="stat-sub">Fin en {fmtMonthYear(st.endDate)}</div>
+            </div>
+            <div className="stat">
+              <div className="stat-label">{debt.rate.type === 'variable' ? 'Tipo actual' : 'TIN'}</div>
+              <div className="stat-value">{fmtPct(debt.rate.type === 'variable' ? st.currentTin : debt.rate.tin, false)}</div>
+              {debt.rate.type === 'variable' && <div className="stat-sub">Se revisa cada {debt.rate.reviewMonths} meses</div>}
+            </div>
+            {st.nextPaymentDate && (
+              <div className="stat">
+                <div className="stat-label">Próxima cuota</div>
+                <div className="stat-value">{fmtDate(st.nextPaymentDate)}</div>
+              </div>
+            )}
+          </div>
+          <LoanBar debt={debt} st={st} privacy={privacy} />
+          {debt.rate.type === 'variable' && st.nextReview && (
+            <div className="op-total" style={{ marginTop: 12 }}>
+              Próxima revisión el <strong>{fmtDate(st.nextReview.date)}</strong>: con el euríbor de hoy el tipo pasaría
+              al <strong>{fmtPct(st.nextReview.tin, false)}</strong> y la cuota a{' '}
+              <strong>{money(st.nextReview.payment, privacy)}/mes</strong>
+              {reviewDiff != null && Math.abs(reviewDiff) >= 0.5 && privacy === 'normal' && (
+                <span className={reviewDiff > 0 ? 'down' : 'up'}> ({moneySigned(reviewDiff, privacy)} al mes)</span>
+              )}
+              .
             </div>
           )}
-          {events.map((e) => (
-            <div key={e.id} className="tx-row">
-              <span className="tx-date">{fmtDate(e.date)}</span>
-              <span className="tx-main">
-                <span className="tx-desc">{e.mode === 'plazo' ? 'Reducir plazo' : 'Reducir cuota'}</span>
-              </span>
-              <span className="tx-amount">{money(e.amount, privacy)}</span>
-              <span className="tx-actions">
-                <button className="btn-icon sm danger" aria-label="Borrar amortización" onClick={() => delEvent(e)}>
-                  <Icon name="trash" size={16} />
-                </button>
-              </span>
-            </div>
-          ))}
         </section>
-      )}
 
-      <section className="card">
-        <details>
-          <summary className="card-title">
-            Cuadro de amortización
-            <span className="summary-note">{futureRows.filter((r) => r.kind === 'cuota').length} cuotas</span>
-            <Icon name="chevron" size={15} className="summary-chev" />
-          </summary>
-          <div className="table-scroll" tabIndex={0} role="region" aria-label="Cuadro de amortización">
-            <table className="schedule">
-              <thead>
-                <tr><th>#</th><th>Fecha</th><th>Cuota</th><th>Intereses</th><th>Capital</th><th>Pendiente</th></tr>
-              </thead>
-              <tbody>
-                {st.rows.map((r, i) =>
-                  r.kind === 'extra' ? (
-                    <tr key={i} className="schedule-extra">
-                      <td>★</td>
-                      <td>{fmtDate(r.date)}</td>
-                      <td colSpan={3}>Amortización anticipada de {privacy === 'normal' ? fmtEur(r.extra) : '•••'}</td>
-                      <td>{privacy === 'normal' ? fmtEur(r.balance) : '•••'}</td>
-                    </tr>
-                  ) : r.kind === 'review' ? (
-                    <tr key={i} className="schedule-review">
-                      <td>↻</td>
-                      <td>{fmtDate(r.date)}</td>
-                      <td colSpan={3}>
-                        Revisión: tipo {fmtRate(r.tin)} → cuota {privacy === 'normal' ? `${fmtEur(r.payment)}/mes` : '•••'}
-                      </td>
-                      <td>{privacy === 'normal' ? fmtEur(r.balance) : '•••'}</td>
-                    </tr>
+        <div className="detail-side">
+          <section className="card sim-section">
+            <h2 className="card-title">Simulador de amortización anticipada</h2>
+            <div className="sim-inputs">
+              <NumberInput
+                placeholder="¿Cuánto quieres amortizar?"
+                value={amount}
+                onChange={setAmount}
+                suffix="€"
+                aria-label="Importe a amortizar"
+              />
+              <div className="seg-group seg-full">
+                <button className={!recurring ? 'seg seg-on' : 'seg'} aria-pressed={!recurring} onClick={() => setRecurring(false)}>Aportación única</button>
+                <button className={recurring ? 'seg seg-on' : 'seg'} aria-pressed={recurring} onClick={() => setRecurring(true)}>Todos los meses</button>
+              </div>
+            </div>
+            {sim ? (
+              <>
+                <div className="sim-grid">
+                  <ScenarioCard title="Reducir cuota" sc={sim.cuota} best={bestKey === 'cuota'} privacy={privacy} />
+                  <ScenarioCard title="Reducir plazo" sc={sim.plazo} best={bestKey === 'plazo'} privacy={privacy} />
+                </div>
+                <div className="sim-note">
+                  {recurring ? (
+                    <>Aportando <strong>{money(nAmount, privacy)}</strong> extra cada mes desde ahora.</>
                   ) : (
-                    <tr key={i} className={r.date > todayStr() ? '' : 'schedule-past'}>
-                      <td>{r.n}</td>
-                      <td>{fmtDate(r.date)}</td>
-                      <td>{privacy === 'normal' ? fmtEur(r.payment) : '•••'}</td>
-                      <td>{privacy === 'normal' ? fmtEur(r.interest) : '•••'}</td>
-                      <td>{privacy === 'normal' ? fmtEur(r.principal + r.extra) : '•••'}</td>
-                      <td>{privacy === 'normal' ? fmtEur(r.balance) : '•••'}</td>
-                    </tr>
-                  )
-                )}
-              </tbody>
-            </table>
-          </div>
-        </details>
-      </section>
+                    <>Aportación única de <strong>{money(nAmount, privacy)}</strong> hoy.</>
+                  )}{' '}
+                  Para comparar: sin tocar nada pagarías{' '}
+                  <strong>{money(st.interestRemaining, privacy)}</strong> de intereses y acabarías en{' '}
+                  <strong>{fmtMonthYear(st.endDate)}</strong>.
+                </div>
+              </>
+            ) : (
+              <div className="muted">Escribe un importe y compara qué te conviene más.</div>
+            )}
+          </section>
 
-      <button className="btn btn-danger btn-block" onClick={delDebt}>
-        <Icon name="trash" size={18} /> Eliminar préstamo
-      </button>
+          <div className="detail-actions">
+            <button className="btn btn-primary" onClick={() => setModal(true)}>
+              <Icon name="plus" size={18} /> Registrar amortización real
+            </button>
+          </div>
+
+          {events.length > 0 && (
+            <section className="card">
+              <h2 className="card-title">Amortizaciones hechas</h2>
+              {realSavings && (
+                <div className="op-total" style={{ marginBottom: 10 }}>
+                  Con estas aportaciones ya has ahorrado{' '}
+                  <strong className="up">{money(realSavings.interest, privacy)}</strong> en intereses
+                  {realSavings.months > 0 && <> y te has quitado <strong>{fmtMonths(realSavings.months)}</strong></>}.
+                </div>
+              )}
+              {events.map((e) => (
+                <div key={e.id} className="tx-row">
+                  <span className="tx-date">{fmtDate(e.date)}</span>
+                  <span className="tx-main">
+                    <span className="tx-desc">{e.mode === 'plazo' ? 'Reducir plazo' : 'Reducir cuota'}</span>
+                  </span>
+                  <span className="tx-amount">{money(e.amount, privacy)}</span>
+                  <span className="tx-actions">
+                    <button className="btn-icon sm danger" aria-label="Borrar amortización" onClick={() => delEvent(e)}>
+                      <Icon name="trash" size={16} />
+                    </button>
+                  </span>
+                </div>
+              ))}
+            </section>
+          )}
+        </div>
+
+        <div className="detail-rest">
+          <Schedule rows={st.rows} show={privacy === 'normal'} />
+
+          <button className="btn btn-danger btn-block" onClick={delDebt}>
+            <Icon name="trash" size={18} /> Eliminar préstamo
+          </button>
+        </div>
+      </div>
 
       {modal && <RegisterModal debt={debt} onClose={() => setModal(false)} />}
     </div>

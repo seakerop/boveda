@@ -15,13 +15,14 @@ import {
   txCurrency,
   withholdingSplit,
 } from '../lib/ledger.js';
-import { planDeleteAsset, planDeleteTx, planSaveSwap, planSaveTx, sequenceBroken, snapQty } from '../lib/ops.js';
+import { errorText, planDeleteAsset, planDeleteTx, planSaveSwap, planSaveTx, sequenceBroken, snapQty } from '../lib/ops.js';
 import { searchCrypto } from '../lib/prices.js';
 import {
   fmtEur,
   fmtPct,
   fmtPrice,
   fmtQty,
+  HIDDEN,
   money,
   moneySigned,
   numToInput,
@@ -29,10 +30,13 @@ import {
   roundSig,
 } from '../lib/format.js';
 import { daysBetween, fmtAgo, fmtDate, todayStr } from '../lib/dates.js';
-import CandleChart, { RangePicker, rangeCutoff } from './ChartArea.jsx';
-import useModal from './useModal.js';
+import CandleChart, { RangePicker, rangeCutoff, RANGES } from './ChartArea.jsx';
 import Icon, { AssetAvatar } from './Icon.jsx';
+import Modal from './Modal.jsx';
 import NumberInput from './NumberInput.jsx';
+import PageHead from './PageHead.jsx';
+import SearchRow from './SearchRow.jsx';
+import useMedia from './useMedia.js';
 
 const KIND_LABEL = {
   crypto: { buy: 'Compra', sell: 'Venta', swap: 'Permuta' },
@@ -110,13 +114,15 @@ function SwapFields({ asset, tx, date, onClose }) {
     }
     if (!date) return setErr('Falta la fecha.');
     if (date > todayStr()) return setErr('La fecha no puede ser futura.');
-    if (nFrom > available + 1e-9) return setErr(`En esa fecha solo tienes ${fmtQty(available)} ${sFrom}: no puedes entregar más.`);
+    if (nFrom > available + 1e-9) {
+      return setErr(showNums ? `En esa fecha solo tienes ${fmtQty(available)} ${sFrom}: no puedes entregar más.` : `En esa fecha no tenías tanto ${sFrom}.`);
+    }
     const plan = planSaveSwap(
       data,
       { id: tx?.id, from, to: target, date, qtyFrom: nFrom, qtyTo: nTo, value: nValue, fee: nFee },
       created
     );
-    if (plan.error) return setErr(plan.error);
+    if (plan.error) return setErr(errorText(plan, showNums));
     mutate((d) => {
       if (created) d.assets.push(created);
       d.transactions = plan.transactions;
@@ -225,7 +231,7 @@ function SwapFields({ asset, tx, date, onClose }) {
           por lo mismo. El dinero que has aportado no cambia.
         </div>
       )}
-      {err && <div className="form-err">{err}</div>}
+      {err && <div className="form-err" role="alert">{err}</div>}
       <button className="btn btn-primary" onClick={save}>
         {legs ? 'Guardar cambios' : 'Guardar permuta'}
       </button>
@@ -278,12 +284,9 @@ function NewCrypto({ picked, onPick }) {
       <input placeholder="Busca: solana, cardano…" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Buscar la cripto que recibes" />
       {state === 'loading' && <div className="muted">Buscando…</div>}
       {state === 'empty' && <div className="muted">Sin resultados.</div>}
-      {state === 'error' && <div className="form-err">No se pudo buscar: comprueba la conexión.</div>}
+      {state === 'error' && <div className="form-err" role="alert">No se pudo buscar: comprueba la conexión.</div>}
       {results.map((r) => (
-        <button type="button" key={r.cgId} className="search-row" onClick={() => onPick(r)}>
-          <span className="search-sym">{r.symbol}</span>
-          <span className="search-name">{r.name}</span>
-        </button>
+        <SearchRow key={r.cgId} r={r} onPick={onPick} />
       ))}
     </div>
   );
@@ -291,7 +294,6 @@ function NewCrypto({ picked, onPick }) {
 
 function TxModal({ asset, tx, marketPrice, onClose, onDelete }) {
   const { data, mutate, notify, privacy } = useBoveda();
-  useModal(onClose);
   const showNums = privacy === 'normal';
   const cur = txCurrency(asset, data.priceCache);
   const editing = !!tx;
@@ -413,7 +415,7 @@ function TxModal({ asset, tx, marketPrice, onClose, onDelete }) {
       if (!(nPrice > 0)) return setErr('Precio no válido.');
       if (!(nFee >= 0)) return setErr('Comisión no válida.');
       if (kind === 'sell' && nQty > available + 1e-9) {
-        return setErr(`En esa fecha solo tienes ${fmtQty(available)}: no puedes vender más.`);
+        return setErr(showNums ? `En esa fecha solo tienes ${fmtQty(available)}: no puedes vender más.` : 'En esa fecha no tenías tanto: no puedes vender más de lo que hay.');
       }
       if (kind === 'sell' && nQty * nPrice - nFee < 0) return setErr('La comisión no puede ser mayor que lo que cobras.');
       t = { ...base, qty: nQty, price: nPrice, fee: nFee };
@@ -453,7 +455,7 @@ function TxModal({ asset, tx, marketPrice, onClose, onDelete }) {
       if (amt > 0) cash = { assetId: cashTo, amount: amt };
     }
     const plan = planSaveTx(data, t, cash);
-    if (plan.error) return setErr(plan.error);
+    if (plan.error) return setErr(errorText(plan, showNums));
     mutate((d) => {
       d.transactions = plan.transactions;
       return d;
@@ -464,226 +466,217 @@ function TxModal({ asset, tx, marketPrice, onClose, onDelete }) {
 
   const curLabel = cur === 'EUR' ? '€' : cur === 'GBp' || cur === 'GBX' ? 'peniques, GBp' : cur;
   return (
-    <div className="modal-back" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label={editing ? 'Editar operación' : 'Nueva operación'}>
-        <div className="modal-head">
-          <h2>{editSwap ? 'Editar permuta' : editing ? 'Editar operación' : 'Nueva operación'}</h2>
-          <button className="btn-icon" aria-label="Cerrar" onClick={onClose}>
-            <Icon name="close" />
-          </button>
-        </div>
-        <div className="form-block">
-          {editing && !showNums && (
-            <div className="inline-note">
-              <Icon name="eye" size={14} /> Para editar, los campos muestran las cifras aunque tengas la privacidad activa.
-            </div>
-          )}
-          {kinds.length > 1 && (
-            <div className={`seg-group seg-full ${kinds.length === 4 ? 'seg-grid' : ''}`}>
-              {kinds.map((k) => (
-                <button key={k.key} className={kind === k.key ? 'seg seg-on' : 'seg'} aria-pressed={kind === k.key} onClick={() => setKind(k.key)}>
-                  {k.label}
-                </button>
-              ))}
-            </div>
-          )}
-          <label>
-            Fecha
-            <input type="date" value={date} max={todayStr()} onChange={(e) => setDate(e.target.value)} />
-          </label>
-
-          {kind === 'swap' && <SwapFields asset={asset} tx={tx} date={date} onClose={onClose} />}
-
-          {isMarket && (kind === 'buy' || kind === 'sell') && (
-            <>
-              <label>
-                Cantidad
-                <NumberInput value={qty} onChange={setQty} autoFocus={!editing} placeholder="0,05" />
-                {kind === 'sell' && showNums && (
-                  <span className="field-hint">
-                    Tienes {fmtQty(available)} en esa fecha.{' '}
-                    {available > 0 && (
-                      <button type="button" className="btn-text" onClick={() => setQty(numToInput(available))}>
-                        Vender todo
-                      </button>
-                    )}
-                  </span>
-                )}
-              </label>
-              <label>
-                Precio por unidad ({curLabel})
-                <NumberInput value={price} onChange={setPrice} />
-                {!editing && marketPrice > 0 && (
-                  <span className="field-hint">Prerrellenado con el precio de hoy: cámbialo si fue otro día.</span>
-                )}
-              </label>
-              <label>
-                Comisión ({curLabel}, opcional)
-                <NumberInput value={fee} onChange={setFee} placeholder="0" />
-              </label>
-            </>
-          )}
-
-          {kind === 'split' && (
-            <>
-              <div className="explain">
-                <strong>¿Qué es un desdoblamiento?</strong> La empresa divide cada acción en varias más pequeñas:
-                tienes más acciones, cada una vale menos y tu dinero no cambia. Por ejemplo, Nvidia hizo uno de 10 por 1
-                en junio de 2024: quien tenía 2 acciones de 1.200 $ pasó a tener 20 de 120 $. También existe al revés
-                (contrasplit): juntar varias acciones en una. No es una venta, así que no paga impuestos.
-                <span className="explain-foot">
-                  Normalmente no tendrás que apuntarlo a mano: cuando Yahoo informa de uno en una acción que tienes, la app
-                  te avisa en el panel.
-                </span>
-              </div>
-              <div className="split-row">
-                <span>Cada</span>
-                <NumberInput value={splitFrom} onChange={setSplitFrom} aria-label="Acciones antes" />
-                <span>{nFrom === 1 ? 'acción pasa' : 'acciones pasan'} a ser</span>
-                <NumberInput value={splitTo} onChange={setSplitTo} autoFocus={!editing} placeholder="10" aria-label="Acciones después" />
-              </div>
-              {splitOk && showNums && available > 0 && (
-                <div className="op-total">
-                  Tenías <strong>{fmtQty(available)}</strong>
-                  {avgBefore != null && <> a {fmtPrice(avgBefore, cur)} de precio medio</>}. Pasarás a tener{' '}
-                  <strong>{fmtQty(available * sf)}</strong>
-                  {avgBefore != null && <> a {fmtPrice(avgBefore / sf, cur)}</>}. Lo que pagaste en total no cambia.
-                </div>
-              )}
-            </>
-          )}
-
-          {isRe && (kind === 'sell' || kind === 'buy') && (
-            <>
-              <label>
-                {kind === 'sell' ? 'Precio de venta (€)' : 'Precio de compra (€)'}
-                <NumberInput value={price} onChange={setPrice} autoFocus={!editing} placeholder="250.000" />
-              </label>
-              <label>
-                {kind === 'sell' ? 'Gastos de la venta (€, opcional)' : 'Gastos de compra (€, opcional)'}
-                <NumberInput value={fee} onChange={setFee} placeholder="0" />
-              </label>
-            </>
-          )}
-
-          {(kind === 'income' || kind === 'cost' || isCash) && (
-            <label>
-              {kind === 'income'
-                ? isRe
-                  ? 'Renta cobrada, bruta (€)'
-                  : `Dividendo bruto (${curLabel})`
-                : kind === 'cost'
-                  ? 'Importe del gasto (€)'
-                  : `Importe (${curLabel})`}
-              <NumberInput value={amount} onChange={setAmount} autoFocus={!editing} />
-              {kind === 'cost' && (
-                <span className="field-hint">Suma al coste del inmueble. En la renta, al venderlo solo descuentan las mejoras, no las reparaciones.</span>
-              )}
-            </label>
-          )}
-          {kind === 'income' && isRe && (
-            <label>
-              Retención (€, opcional)
-              <NumberInput value={whEs} onChange={setWhEs} placeholder="0" />
-              <span className="field-hint">Si tu inquilino es una empresa y te retiene parte. Cuenta para el informe de la renta.</span>
-            </label>
-          )}
-          {kind === 'income' && !isRe && (
-            <>
-              <div className="field-pair">
-                <label>
-                  Retenido fuera ({curLabel})
-                  <NumberInput value={whForeign} onChange={setWhForeign} placeholder="0" />
-                </label>
-                <label>
-                  Retenido en España ({curLabel})
-                  <NumberInput value={whEs} onChange={setWhEs} placeholder="0" />
-                </label>
-              </div>
-              {oldWh.assumed && (
-                <div className="inline-note wh-note">
-                  <Icon name="info" size={14} /> Aquí solo había una retención. La he puesto como{' '}
-                  {oldWh.es ? 'española, porque la empresa es española' : 'extranjera, porque la empresa no parece española'}:
-                  corrígela si no es así. Al guardar queda confirmada.
-                </div>
-              )}
-              <span className="field-hint swap-hint">
-                Fuera: lo que se queda el país de la empresa. En España: lo que retiene tu banco o bróker si es español. En la
-                renta van en sitios distintos.
-              </span>
-              {nForeign > 0 && (
-                <label>
-                  Límite del convenio
-                  <NumberInput value={treaty} onChange={setTreaty} suffix="%" />
-                  <span className="field-hint">
-                    En general el 15 %, también con Estados Unidos. Es lo máximo que podrás deducir de lo retenido fuera.
-                  </span>
-                </label>
-              )}
-            </>
-          )}
-
-          {usesCash && (
-            <label>
-              Ingresar el dinero en
-              <select value={cashTo} onChange={(e) => setCashTo(e.target.value)}>
-                <option value="">No ingresar (ya lo apunto yo)</option>
-                {accounts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name} ({a.currency || 'EUR'})
-                  </option>
-                ))}
-              </select>
-              {!accounts.length && (
-                <span className="field-hint">
-                  Crea una cuenta de cash para que el dinero que cobras siga contando en tu patrimonio.
-                </span>
-              )}
-            </label>
-          )}
-
-          {net != null && showNums && (
-            <div className="op-total">
-              {!isCash && kind === 'buy' && <>Pagas </>}
-              {!isCash && kind === 'sell' && <>Cobras </>}
-              {kind === 'income' && <>Cobras neto </>}
-              {kind === 'cost' && <>Sumas al coste </>}
-              {isCash && kind === 'buy' && <>Ingresas </>}
-              {isCash && kind === 'sell' && <>Retiras </>}
-              <strong>{fmtPrice(net, cur)}</strong>
-              {cur !== 'EUR' && fxDay > 0 && <> (≈ {fmtEur(net * fxDay)} al cambio de ese día)</>}
-              {isMarket && kind !== 'income' && nQty > 0 && <> · {fmtQty(nQty)} unidades</>}. Si no cuadra con la operación
-              real, revisa los datos.
-            </div>
-          )}
-          {kind !== 'swap' && (
-            <>
-              {err && <div className="form-err">{err}</div>}
-              <button className="btn btn-primary" onClick={save}>
-                {editing ? 'Guardar cambios' : 'Guardar'}
+    <Modal title={editSwap ? 'Editar permuta' : editing ? 'Editar operación' : 'Nueva operación'} onClose={onClose}>
+      <div className="form-block">
+        {editing && !showNums && (
+          <div className="inline-note">
+            <Icon name="eye" size={14} /> Para editar, los campos muestran las cifras aunque tengas la privacidad activa.
+          </div>
+        )}
+        {kinds.length > 1 && (
+          <div className={`seg-group seg-full ${kinds.length === 4 ? 'seg-grid' : ''}`}>
+            {kinds.map((k) => (
+              <button key={k.key} className={kind === k.key ? 'seg seg-on' : 'seg'} aria-pressed={kind === k.key} onClick={() => setKind(k.key)}>
+                {k.label}
               </button>
-            </>
-          )}
-          {editing && (
-            <button
-              className="btn btn-danger"
-              onClick={() => {
-                onClose();
-                onDelete(tx);
-              }}
-            >
-              <Icon name="trash" size={17} /> {editSwap ? 'Borrar permuta (en las dos fichas)' : 'Borrar operación'}
+            ))}
+          </div>
+        )}
+        <label>
+          Fecha
+          <input type="date" value={date} max={todayStr()} onChange={(e) => setDate(e.target.value)} />
+        </label>
+
+        {kind === 'swap' && <SwapFields asset={asset} tx={tx} date={date} onClose={onClose} />}
+
+        {isMarket && (kind === 'buy' || kind === 'sell') && (
+          <>
+            <label>
+              Cantidad
+              <NumberInput value={qty} onChange={setQty} autoFocus={!editing} placeholder={asset.type === 'crypto' ? '0,05' : '10'} />
+              {kind === 'sell' && showNums && (
+                <span className="field-hint">
+                  Tienes {fmtQty(available)} en esa fecha.{' '}
+                  {available > 0 && (
+                    <button type="button" className="btn-text" onClick={() => setQty(numToInput(available))}>
+                      Vender todo
+                    </button>
+                  )}
+                </span>
+              )}
+            </label>
+            <label>
+              Precio por unidad ({curLabel})
+              <NumberInput value={price} onChange={setPrice} />
+              {!editing && marketPrice > 0 && (
+                <span className="field-hint">Prerrellenado con el precio de hoy: cámbialo si fue otro día.</span>
+              )}
+            </label>
+            <label>
+              Comisión ({curLabel}, opcional)
+              <NumberInput value={fee} onChange={setFee} placeholder="0" />
+            </label>
+          </>
+        )}
+
+        {kind === 'split' && (
+          <>
+            <div className="explain">
+              <strong>¿Qué es un desdoblamiento?</strong> La empresa divide cada acción en varias más pequeñas:
+              tienes más acciones, cada una vale menos y tu dinero no cambia. Por ejemplo, Nvidia hizo uno de 10 por 1
+              en junio de 2024: quien tenía 2 acciones de 1.200 $ pasó a tener 20 de 120 $. También existe al revés
+              (contrasplit): juntar varias acciones en una. No es una venta, así que no paga impuestos.
+              <span className="explain-foot">
+                Normalmente no tendrás que apuntarlo a mano: cuando Yahoo informa de uno en una acción que tienes, la app
+                te avisa en el panel.
+              </span>
+            </div>
+            <div className="split-row">
+              <span>Cada</span>
+              <NumberInput value={splitFrom} onChange={setSplitFrom} aria-label="Acciones antes" />
+              <span>{nFrom === 1 ? 'acción pasa' : 'acciones pasan'} a ser</span>
+              <NumberInput value={splitTo} onChange={setSplitTo} autoFocus={!editing} placeholder="10" aria-label="Acciones después" />
+            </div>
+            {splitOk && showNums && available > 0 && (
+              <div className="op-total">
+                Tenías <strong>{fmtQty(available)}</strong>
+                {avgBefore != null && <> a {fmtPrice(avgBefore, cur)} de precio medio</>}. Pasarás a tener{' '}
+                <strong>{fmtQty(available * sf)}</strong>
+                {avgBefore != null && <> a {fmtPrice(avgBefore / sf, cur)}</>}. Lo que pagaste en total no cambia.
+              </div>
+            )}
+          </>
+        )}
+
+        {isRe && (kind === 'sell' || kind === 'buy') && (
+          <>
+            <label>
+              {kind === 'sell' ? 'Precio de venta (€)' : 'Precio de compra (€)'}
+              <NumberInput value={price} onChange={setPrice} autoFocus={!editing} placeholder="250.000" />
+            </label>
+            <label>
+              {kind === 'sell' ? 'Gastos de la venta (€, opcional)' : 'Gastos de compra (€, opcional)'}
+              <NumberInput value={fee} onChange={setFee} placeholder="0" />
+            </label>
+          </>
+        )}
+
+        {(kind === 'income' || kind === 'cost' || isCash) && (
+          <label>
+            {kind === 'income'
+              ? isRe
+                ? 'Renta cobrada, bruta (€)'
+                : `Dividendo bruto (${curLabel})`
+              : kind === 'cost'
+                ? 'Importe del gasto (€)'
+                : `Importe (${curLabel})`}
+            <NumberInput value={amount} onChange={setAmount} autoFocus={!editing} />
+            {kind === 'cost' && (
+              <span className="field-hint">Suma al coste del inmueble. En la renta, al venderlo solo descuentan las mejoras, no las reparaciones.</span>
+            )}
+          </label>
+        )}
+        {kind === 'income' && isRe && (
+          <label>
+            Retención (€, opcional)
+            <NumberInput value={whEs} onChange={setWhEs} placeholder="0" />
+            <span className="field-hint">Si tu inquilino es una empresa y te retiene parte. Cuenta para el informe de la renta.</span>
+          </label>
+        )}
+        {kind === 'income' && !isRe && (
+          <>
+            <div className="field-pair">
+              <label>
+                Retenido fuera ({curLabel})
+                <NumberInput value={whForeign} onChange={setWhForeign} placeholder="0" />
+              </label>
+              <label>
+                Retenido en España ({curLabel})
+                <NumberInput value={whEs} onChange={setWhEs} placeholder="0" />
+              </label>
+            </div>
+            {oldWh.assumed && (
+              <div className="inline-note wh-note">
+                <Icon name="info" size={14} /> Aquí solo había una retención. La he puesto como{' '}
+                {oldWh.es ? 'española, porque la empresa es española' : 'extranjera, porque la empresa no parece española'}:
+                corrígela si no es así. Al guardar queda confirmada.
+              </div>
+            )}
+            <span className="field-hint swap-hint">
+              Fuera: lo que se queda el país de la empresa. En España: lo que retiene tu banco o bróker si es español. En la
+              renta van en sitios distintos.
+            </span>
+            {nForeign > 0 && (
+              <label>
+                Límite del convenio
+                <NumberInput value={treaty} onChange={setTreaty} suffix="%" />
+                <span className="field-hint">
+                  En general el 15%, también con Estados Unidos. Es lo máximo que podrás deducir de lo retenido fuera.
+                </span>
+              </label>
+            )}
+          </>
+        )}
+
+        {usesCash && (
+          <label>
+            Ingresar el dinero en
+            <select value={cashTo} onChange={(e) => setCashTo(e.target.value)}>
+              <option value="">No ingresar (ya lo apunto yo)</option>
+              {accounts.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name} ({a.currency || 'EUR'})
+                </option>
+              ))}
+            </select>
+            {!accounts.length && (
+              <span className="field-hint">
+                Crea una cuenta de cash para que el dinero que cobras siga contando en tu patrimonio.
+              </span>
+            )}
+          </label>
+        )}
+
+        {net != null && showNums && (
+          <div className="op-total">
+            {!isCash && kind === 'buy' && <>Pagas </>}
+            {!isCash && kind === 'sell' && <>Cobras </>}
+            {kind === 'income' && <>Cobras neto </>}
+            {kind === 'cost' && <>Sumas al coste </>}
+            {isCash && kind === 'buy' && <>Ingresas </>}
+            {isCash && kind === 'sell' && <>Retiras </>}
+            <strong>{fmtPrice(net, cur)}</strong>
+            {cur !== 'EUR' && fxDay > 0 && <> (≈ {fmtEur(net * fxDay)} al cambio de ese día)</>}
+            {isMarket && kind !== 'income' && nQty > 0 && <> · {fmtQty(nQty)} unidades</>}. Si no cuadra con la operación
+            real, revisa los datos.
+          </div>
+        )}
+        {kind !== 'swap' && (
+          <>
+            {err && <div className="form-err" role="alert">{err}</div>}
+            <button className="btn btn-primary" onClick={save}>
+              {editing ? 'Guardar cambios' : 'Guardar'}
             </button>
-          )}
-        </div>
+          </>
+        )}
+        {editing && (
+          <button
+            className="btn btn-danger"
+            onClick={() => {
+              onClose();
+              onDelete(tx);
+            }}
+          >
+            <Icon name="trash" size={17} /> {editSwap ? 'Borrar permuta (en las dos fichas)' : 'Borrar operación'}
+          </button>
+        )}
       </div>
-    </div>
+    </Modal>
   );
 }
 
 function ValuationModal({ asset, onClose }) {
   const { mutate, notify } = useBoveda();
-  useModal(onClose);
   const [date, setDate] = useState(todayStr());
   const [value, setValue] = useState('');
   const [err, setErr] = useState('');
@@ -700,31 +693,23 @@ function ValuationModal({ asset, onClose }) {
     onClose();
   }
   return (
-    <div className="modal-back" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label="Nueva valoración">
-        <div className="modal-head">
-          <h2>Nueva valoración</h2>
-          <button className="btn-icon" aria-label="Cerrar" onClick={onClose}>
-            <Icon name="close" />
-          </button>
-        </div>
-        <div className="form-block">
-          <label>
-            Fecha
-            <input type="date" value={date} max={todayStr()} onChange={(e) => setDate(e.target.value)} />
-          </label>
-          <label>
-            Valor estimado (€)
-            <NumberInput value={value} onChange={setValue} autoFocus placeholder="250.000" />
-            <span className="field-hint">Una tasación o lo que piden por pisos parecidos en tu zona.</span>
-          </label>
-          {err && <div className="form-err">{err}</div>}
-          <button className="btn btn-primary" onClick={save}>
-            Guardar
-          </button>
-        </div>
+    <Modal title="Nueva valoración" onClose={onClose}>
+      <div className="form-block">
+        <label>
+          Fecha
+          <input type="date" value={date} max={todayStr()} onChange={(e) => setDate(e.target.value)} />
+        </label>
+        <label>
+          Valor estimado (€)
+          <NumberInput value={value} onChange={setValue} autoFocus placeholder="250.000" />
+          <span className="field-hint">Una tasación o lo que piden por pisos parecidos en tu zona.</span>
+        </label>
+        {err && <div className="form-err" role="alert">{err}</div>}
+        <button className="btn btn-primary" onClick={save}>
+          Guardar
+        </button>
       </div>
-    </div>
+    </Modal>
   );
 }
 
@@ -740,38 +725,127 @@ function Stat({ label, children, cls = '', sub }) {
 
 const OPS_SHOWN = 8;
 
-// Detalle de una operación: si no cabe, se parte entre datos y no por la mitad de uno.
+// Detalle de una operación: si no cabe, se parte entre datos y no por la mitad de uno. El
+// punto que los separa lo pone el CSS, que lo quita al principio de cada línea.
 function Meta({ parts }) {
   const list = parts.filter(Boolean);
   return (
-    <span className="op-meta">
+    <span className="op-meta op-parts">
       {list.map((p, i) => (
         <span key={i} className="op-seg">
           {p}
-          {i < list.length - 1 && ' · '}
         </span>
       ))}
     </span>
   );
 }
 
+const KIND_MARK = { C: 'compra', V: 'venta', P: 'permuta', D: 'desdoblamiento' };
+
+// Gráfica de la ficha: velas semanales para lo que cotiza y una línea para cuentas e
+// inmuebles. Con solo porcentajes, enseña cuánto ha variado desde el principio del periodo.
+function AssetChart({ asset, height }) {
+  const { data, privacy } = useBoveda();
+  const [range, setRange] = useState('1y');
+  const [day, setDay] = useState(null);
+  const isMarket = asset.type === 'crypto' || asset.type === 'stock';
+  const isCash = asset.type === 'cash';
+  const percent = privacy === 'percent' && !isCash; // de una cuenta no hay rentabilidad que dar
+  const show = privacy === 'normal';
+
+  const pairs = useMemo(() => assetDailyEurPairs(data, asset.id), [data, asset.id]);
+  const { candles, area, points } = useMemo(() => {
+    const cut = rangeCutoff(range);
+    const inRange = (x) => !cut || x.time >= cut;
+    let bars = isMarket ? weeklyFromPairs(pairs).filter(inRange) : [];
+    let line = isMarket ? null : pairs.map(([time, value]) => ({ time, value })).filter(inRange);
+    // Lo de antes de tener nada no dice nada.
+    if (line) line = line.slice(Math.max(0, line.findIndex((p) => p.value !== 0)));
+    const base = isMarket ? bars[0]?.open : line[0]?.value;
+    const rel = (v) => (base ? (v / base - 1) * 100 : 0);
+    const points = isMarket ? bars.map((c) => ({ time: c.time, value: c.close, pct: rel(c.close) })) : line.map((p) => ({ ...p, pct: rel(p.value) }));
+    if (percent) {
+      bars = bars.map((c) => ({ time: c.time, open: rel(c.open), high: rel(c.high), low: rel(c.low), close: rel(c.close) }));
+      line = line && line.map((p) => ({ time: p.time, value: rel(p.value) }));
+    }
+    return { candles: bars, area: line, points };
+  }, [pairs, range, isMarket, percent]);
+
+  // Solo se explican las letras que se ven en este periodo.
+  const markers = useMemo(() => {
+    const first = candles[0]?.time;
+    return show && first ? txMarkers(data, asset.id).filter((m) => m.time >= first) : [];
+  }, [data, asset.id, candles, show]);
+  const letters = Object.keys(KIND_MARK).filter((k) => markers.some((m) => m.text === k));
+
+  const at = (day && points.find((p) => p.time === day)) || points[points.length - 1];
+  const when = day ? `${isMarket ? 'Semana del ' : ''}${fmtDate(day)}` : null;
+  const title = isCash ? 'Evolución del saldo' : percent ? `Variación del ${isMarket ? 'precio' : 'valor'}` : isMarket ? 'Precio en € · velas semanales' : 'Evolución del valor';
+  const items = [];
+  if (at && !percent) items.push({ label: when || (isMarket ? 'Precio' : isCash ? 'Saldo' : 'Valor'), main: isMarket ? fmtPrice(at.value) : money(at.value, privacy) });
+  if (at && !isCash && privacy !== 'hidden') {
+    items.push({
+      label: day ? (percent ? when : 'Hasta ahí') : `Variación ${RANGES.find((r) => r.key === range).text}`,
+      main: fmtPct(at.pct),
+      cls: Math.abs(at.pct) < 0.005 ? '' : at.pct > 0 ? 'up' : 'down',
+    });
+  }
+
+  return (
+    <section className="card detail-chart">
+      <h2 className="card-title">{title}</h2>
+      {items.length > 0 && (
+        <div className={`readout ${day ? 'readout-day' : ''}`}>
+          {items.map((x) => (
+            <div key={x.label} className="ro-item">
+              <div className="ro-label">{x.label}</div>
+              <div className={`ro-value ${x.cls || ''}`}>{x.main}</div>
+            </div>
+          ))}
+        </div>
+      )}
+      <CandleChart
+        candles={candles}
+        area={area}
+        color={SEGMENTS.find((s) => s.key === asset.type)?.color}
+        percent={percent}
+        markers={markers}
+        privacy={privacy}
+        height={height}
+        onScrub={setDay}
+        scrubLabel={`${title}. Usa las flechas para recorrer la gráfica`}
+        scrubText={items.map((x) => `${x.label}: ${x.main === HIDDEN ? 'oculto' : x.main}`).join('. ')}
+      />
+      <div className="chart-foot">
+        {letters.length > 0 && <div className="chart-legend">{letters.map((k) => `${k} = ${KIND_MARK[k]}`).join(' · ')}</div>}
+        <RangePicker value={range} onChange={setRange} />
+      </div>
+    </section>
+  );
+}
+
+// Lo que ha entrado y salido de una cuenta en lo que va de mes, en su divisa.
+function CashMonth({ txs, cur, privacy }) {
+  const today = todayStr();
+  const month = new Intl.DateTimeFormat('es-ES', { month: 'long', timeZone: 'UTC' }).format(new Date(`${today}T00:00:00Z`));
+  const sum = (kind) => txs.filter((t) => t.kind === kind && t.date.startsWith(today.slice(0, 7))).reduce((s, t) => s + t.qty, 0);
+  const val = (v) => (privacy === 'normal' ? fmtPrice(v, cur) : HIDDEN);
+  return (
+    <>
+      <Stat label={`Entradas de ${month}`}>{val(sum('buy'))}</Stat>
+      <Stat label={`Salidas de ${month}`}>{val(sum('sell'))}</Stat>
+    </>
+  );
+}
+
 export default function AssetDetail({ assetId, onBack }) {
   const { data, positions, privacy, mutate, notify, forgetPrices } = useBoveda();
-  const [range, setRange] = useState('1y');
   const [modal, setModal] = useState(null); // {type:'tx', tx?} | {type:'val'}
   const [allOps, setAllOps] = useState(false);
+  const wide = useMedia('(min-width: 1000px)');
 
   const pos = positions.find((p) => p.asset.id === assetId);
   const asset = pos?.asset;
-
-  const candles = useMemo(() => {
-    if (!data || !asset) return [];
-    const all = weeklyFromPairs(assetDailyEurPairs(data, assetId));
-    const cut = rangeCutoff(range);
-    return cut ? all.filter((c) => c.time >= cut) : all;
-  }, [data, asset, assetId, range]);
-
-  const markers = useMemo(() => (data ? txMarkers(data, assetId) : []), [data, assetId]);
 
   // Deudas ligadas a este inmueble → equity = valor − capital pendiente.
   const linkedDebt = useMemo(() => {
@@ -793,7 +867,7 @@ export default function AssetDetail({ assetId, onBack }) {
 
   function delTx(t) {
     const plan = planDeleteTx(data, t.id);
-    if (plan.error) return notify(plan.error, { kind: 'error', ms: 7000 });
+    if (plan.error) return notify(errorText(plan, show), { kind: 'error', ms: 7000 });
     const removed = plan.removed;
     mutate((d) => {
       d.transactions = d.transactions.filter((x) => !removed.some((r) => r.id === x.id));
@@ -829,7 +903,7 @@ export default function AssetDetail({ assetId, onBack }) {
     if (!window.confirm(msg)) return;
     mutate((d) => plan.apply(d));
     forgetPrices(assetId);
-    notify(`${asset.name} eliminado`, { undo: () => mutate((d) => plan.undo(d)) });
+    notify(`Eliminado: ${asset.name}`, { undo: () => mutate((d) => plan.undo(d)) });
     onBack();
   }
 
@@ -838,7 +912,14 @@ export default function AssetDetail({ assetId, onBack }) {
     const cur = pos.cur;
     const p = (v) => fmtPrice(v, cur);
     const legs = swapLegs(data.transactions, t);
-    const fee = t.fee > 0 ? (isRe ? `gastos ${p(t.fee)}` : `comisión ${p(t.fee)}`) : null;
+    // El importe de la derecha ya la lleva: sumada al comprar, restada al vender.
+    const sold = t.kind === 'sell';
+    const fee =
+      t.fee > 0
+        ? isRe
+          ? `gastos de ${p(t.fee)} ${sold ? 'descontados' : 'incluidos'}`
+          : `comisión de ${p(t.fee)} ${sold ? 'descontada' : 'incluida'}`
+        : null;
     const v = { title: labels[t.kind] || t.kind, icon: KIND_ICON[t.kind] || 'info', amount: null, detail: [] };
     if (legs) {
       const other = legs.sell.id === t.id ? legs.buy : legs.sell;
@@ -889,195 +970,186 @@ export default function AssetDetail({ assetId, onBack }) {
 
   return (
     <div className="detail">
-      <div className="detail-head">
-        <button className="btn-icon" aria-label="Volver" onClick={onBack}>
-          <Icon name="back" />
-        </button>
-        <AssetAvatar asset={asset} color={seg?.color} size={40} />
-        <div className="detail-titles">
-          <div className="detail-title">{isRe || isCash ? asset.name : asset.symbol || asset.name}</div>
-          <div className="detail-sub">
-            {asset.name} · {seg?.label}
-            {pos.cur !== 'EUR' && ` · opera en ${pos.cur}`}
+      <PageHead
+        title={isMarket ? asset.symbol || asset.name : asset.name}
+        sub={[isMarket && asset.name, seg?.label, pos.cur !== 'EUR' && `${isCash ? 'en' : 'opera en'} ${pos.cur}`].filter(Boolean).join(' · ')}
+        onBack={onBack}
+        avatar={<AssetAvatar asset={asset} color={seg?.color} size={40} />}
+      />
+      <div className="detail-cols">
+        <section className="card detail-stats">
+          <div className="stat-hero">
+            <div className="stat-label">{pos.closed ? 'Posición cerrada' : isCash ? 'Saldo' : linkedDebt != null ? 'Valor de mercado' : 'Valor actual'}</div>
+            <div className="stat-hero-value">{!pos.closed ? money(pos.valueEur, privacy) : privacy === 'percent' && stats ? fmtPct(stats.simplePct) : moneySigned(pos.totalGainEur, privacy)}</div>
+            {!isCash && !pos.closed && pos.pnl != null && privacy !== 'hidden' && (
+              <div className={`stat-hero-sub ${pos.pnl >= 0 ? 'up' : 'down'}`}>
+                {fmtPct(pos.pnlPct)}
+                {show && <> · {moneySigned(pos.pnl, privacy)}</>} sin vender
+              </div>
+            )}
+            {pos.closed && <div className="stat-hero-sub muted">Resultado total de la posición, ya vendida</div>}
           </div>
-        </div>
-      </div>
-
-      <section className="card">
-        <div className="stat-hero">
-          <div className="stat-label">{pos.closed ? 'Posición cerrada' : linkedDebt != null ? 'Valor de mercado' : 'Valor actual'}</div>
-          <div className="stat-hero-value">{pos.closed ? (show ? moneySigned(pos.totalGainEur, privacy) : '•••') : money(pos.valueEur, privacy)}</div>
-          {!isCash && !pos.closed && pos.pnl != null && privacy !== 'hidden' && (
-            <div className={`stat-hero-sub ${pos.pnl >= 0 ? 'up' : 'down'}`}>
-              {fmtPct(pos.pnlPct)}
-              {show && <> · {moneySigned(pos.pnl, privacy)}</>} sin vender
-            </div>
-          )}
-          {pos.closed && <div className="stat-hero-sub muted">Resultado total de la posición, ya vendida</div>}
-        </div>
-        <div className="stats-grid">
-          {linkedDebt != null && !pos.closed && (
-            <>
-              <Stat label="Deuda pendiente">
-                −{money(linkedDebt, privacy)}
-              </Stat>
-              <Stat label="Lo que es tuyo" cls="up" sub="Valor menos deuda">
-                {money((pos.valueEur ?? 0) - linkedDebt, privacy)}
-              </Stat>
-            </>
-          )}
-          {isMarket && !pos.closed && (
-            <>
-              <Stat label="Cantidad">{show ? fmtQty(pos.qty) : '•••'}</Stat>
-              <Stat label="Precio medio">{show ? fmtPrice(pos.avgPrice, pos.cur) : '•••'}</Stat>
-              <Stat
-                label="Precio actual"
-                sub={
-                  pos.change24h != null ? (
-                    <span className={pos.change24h >= 0 ? 'up' : 'down'}>{fmtPct(pos.change24h)} hoy</span>
-                  ) : null
-                }
-              >
-                {fmtPrice(pos.price, pos.priceCur)}
-              </Stat>
-              <Stat label="Te ha costado">{money(pos.costEur, privacy)}</Stat>
-            </>
-          )}
-          {isRe && !pos.closed && (
-            <Stat label="Coste total" sub="Compra, gastos y reformas">
-              {money(pos.costEur, privacy)}
-            </Stat>
-          )}
-        </div>
-        <div className="stats-grid stats-gain">
-          {!isCash && Math.abs(pos.realizedEur ?? 0) > 0.005 && (
-            <Stat label="Ganado en ventas" cls={pos.realizedEur >= 0 ? 'up' : 'down'} sub="De lo que ya vendiste">
-              {show ? moneySigned(pos.realizedEur, privacy) : '•••'}
-            </Stat>
-          )}
-          {!isCash && (pos.incomeEur ?? 0) > 0.005 && (
-            <Stat label={isRe ? 'Rentas cobradas' : 'Dividendos cobrados'} cls="up" sub="Netos de retención">
-              {show ? moneySigned(pos.incomeEur, privacy) : '•••'}
-            </Stat>
-          )}
-          {!isCash && stats && privacy !== 'hidden' && (
-            <Stat
-              label={stats.irrPct != null ? 'Rentabilidad anual' : 'Rentabilidad'}
-              cls={(stats.irrPct ?? stats.simplePct) >= 0 ? 'up' : 'down'}
-              sub={stats.irrPct != null ? `TIR · ${fmtPct(stats.simplePct)} en total` : stats.irrFailed ? 'TIR no calculable: total sin anualizar' : 'Menos de un año: sin anualizar'}
-            >
-              {fmtPct(stats.irrPct ?? stats.simplePct)}
-            </Stat>
-          )}
-        </div>
-        {!isCash && sequenceBroken(data, assetId) && (
-          <div className="chart-gap-warn">
-            <Icon name="alert" size={14} /> Hay una venta de más cantidad de la que tenías en esa fecha: revisa las operaciones
-            de abajo (las cifras de esta posición no serán exactas hasta corregirla).
-          </div>
-        )}
-        {pos.missingFx && (
-          <div className="chart-gap-warn">
-            <Icon name="alert" size={14} /> Falta el tipo de cambio de alguna operación: los euros son aproximados hasta
-            que se actualicen los precios.
-          </div>
-        )}
-      </section>
-
-      <section className="card">
-        <div className="card-head">
-          <div className="card-title">{isRe || isCash ? 'Evolución del valor' : 'Precio en € · velas semanales'}</div>
-        </div>
-        <CandleChart candles={candles} markers={show ? markers : undefined} privacy={privacy} height={240} fitKey={range} />
-        <div className="chart-foot">
-          <div className="chart-legend">
-            {isMarket && show && `C = compra · V = venta${txs.some((t) => t.swapTx) ? ' · P = permuta' : ''}${txs.some((t) => t.kind === 'split') ? ' · D = desdoblamiento' : ''}`}
-          </div>
-          <RangePicker value={range} onChange={setRange} />
-        </div>
-      </section>
-
-      <div className="detail-actions">
-        <button className="btn btn-primary" onClick={() => setModal({ type: 'tx' })}>
-          <Icon name="plus" size={18} /> {isCash ? 'Ingreso o retirada' : 'Añadir operación'}
-        </button>
-        {isRe && !pos.closed && (
-          <button className="btn" onClick={() => setModal({ type: 'val' })}>
-            <Icon name="home" size={18} /> Nueva valoración
-          </button>
-        )}
-      </div>
-
-      {isRe && (
-        <section className="card">
-          <div className="card-title">Valoraciones</div>
-          {stale && (
-            <div className="inline-note">
-              <Icon name="info" size={14} /> La última es de {fmtAgo(pos.lastValuation.date)}: conviene actualizarla.
-            </div>
-          )}
-          {vals.map((v) => (
-            <div key={v.id} className="val-row">
-              <span className="op-meta">{fmtDate(v.date)}</span>
-              <span className="op-amount">{money(v.value, privacy)}</span>
-              <button className="btn-icon sm danger" aria-label={`Borrar valoración del ${fmtDate(v.date)}`} onClick={() => delValuation(v)}>
-                <Icon name="trash" size={16} />
-              </button>
-            </div>
-          ))}
-          {!vals.length && <div className="muted">Sin valoraciones: se usa el precio de compra.</div>}
-        </section>
-      )}
-
-      <section className="card">
-        <div className="card-title">Operaciones</div>
-        <ul className="ops">
-          {(allOps ? txs : txs.slice(0, OPS_SHOWN)).map((t) => {
-            const v = opView(t);
-            const link = txLink(t);
-            const body = (
+          <div className="stats-grid">
+            {isCash && <CashMonth txs={txs} cur={pos.cur} privacy={privacy} />}
+            {linkedDebt != null && !pos.closed && (
               <>
-                <span className={`op-icon op-${v.icon}`}>
-                  <Icon name={v.icon} size={17} />
-                </span>
-                <span className="op-main">
-                  <span className="op-top">
-                    <span className="op-title">{v.title}</span>
-                    <span className="op-amount">{v.amount}</span>
-                  </span>
-                  <Meta parts={[fmtDate(t.date), ...v.detail]} />
-                  {link && <span className="op-meta">{link}</span>}
-                  {v.review && <span className="op-review">Comprueba de qué país es la retención</span>}
-                </span>
-                <Icon name={t.linkedTo ? 'lock' : 'chevron'} size={15} className="op-end" />
+                <Stat label="Deuda pendiente">
+                  −{money(linkedDebt, privacy)}
+                </Stat>
+                <Stat label="Lo que es tuyo" cls="up" sub="Valor menos deuda">
+                  {money((pos.valueEur ?? 0) - linkedDebt, privacy)}
+                </Stat>
               </>
-            );
-            return (
-              <li key={t.id}>
-                {t.linkedTo ? (
-                  <div className="op" title="Se cambia desde la operación de origen">
-                    {body}
-                  </div>
-                ) : (
-                  <button className="op" aria-haspopup="dialog" title="Editar o borrar" onClick={() => setModal({ type: 'tx', tx: t })}>
-                    {body}
-                  </button>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-        {txs.length > OPS_SHOWN && (
-          <button className="btn-text ops-more" onClick={() => setAllOps((x) => !x)}>
-            {allOps ? 'Ver menos' : `Ver las ${txs.length} operaciones`}
-          </button>
-        )}
-        {!txs.length && <div className="muted">Sin operaciones.</div>}
-      </section>
+            )}
+            {isMarket && !pos.closed && (
+              <>
+                <Stat label="Cantidad">{show ? fmtQty(pos.qty) : '•••'}</Stat>
+                <Stat label="Precio medio">{show ? fmtPrice(pos.avgPrice, pos.cur) : '•••'}</Stat>
+                <Stat
+                  label="Precio actual"
+                  sub={
+                    pos.change24h != null ? (
+                      <span className={pos.change24h >= 0 ? 'up' : 'down'}>{fmtPct(pos.change24h)} hoy</span>
+                    ) : null
+                  }
+                >
+                  {fmtPrice(pos.price, pos.priceCur)}
+                </Stat>
+                <Stat label="Te ha costado">{money(pos.costEur, privacy)}</Stat>
+              </>
+            )}
+            {isRe && !pos.closed && (
+              <Stat label="Coste total" sub="Compra, gastos y reformas">
+                {money(pos.costEur, privacy)}
+              </Stat>
+            )}
+          </div>
+          <div className="stats-grid stats-gain">
+            {!isCash && Math.abs(pos.realizedEur ?? 0) > 0.005 && (
+              <Stat label="Ganado en ventas" cls={privacy === 'hidden' ? '' : pos.realizedEur >= 0 ? 'up' : 'down'} sub="De lo que ya vendiste">
+                {show ? moneySigned(pos.realizedEur, privacy) : '•••'}
+              </Stat>
+            )}
+            {!isCash && (pos.incomeEur ?? 0) > 0.005 && (
+              <Stat label={isRe ? 'Rentas cobradas' : 'Dividendos cobrados'} cls="up" sub="Netos de retención">
+                {show ? moneySigned(pos.incomeEur, privacy) : '•••'}
+              </Stat>
+            )}
+            {!isCash && stats && privacy !== 'hidden' && (
+              <Stat
+                label={stats.irrPct != null ? 'Rentabilidad anual' : 'Rentabilidad'}
+                cls={(stats.irrPct ?? stats.simplePct) >= 0 ? 'up' : 'down'}
+                sub={stats.irrPct != null ? `${fmtPct(stats.simplePct)} en total` : stats.irrFailed ? 'En total: por año no se puede calcular' : 'En total: aún no ha pasado un año'}
+              >
+                {fmtPct(stats.irrPct ?? stats.simplePct)}
+              </Stat>
+            )}
+          </div>
+          {!isCash && stats?.irrPct != null && privacy !== 'hidden' && (
+            <p className="chart-note">
+              La rentabilidad anual (TIR) es lo que has ganado de media cada año, contando cuándo pusiste cada euro.
+            </p>
+          )}
+          {!isCash && sequenceBroken(data, assetId) && (
+            <div className="chart-gap-warn">
+              <Icon name="alert" size={14} /> Hay una venta de más cantidad de la que tenías en esa fecha: revisa las operaciones
+              de abajo (las cifras de esta posición no serán exactas hasta corregirla).
+            </div>
+          )}
+          {pos.missingFx && (
+            <div className="chart-gap-warn">
+              <Icon name="alert" size={14} /> Falta el tipo de cambio de alguna operación: los euros son aproximados hasta
+              que se actualicen los precios.
+            </div>
+          )}
+        </section>
 
-      <button className="btn btn-danger btn-block" onClick={delAsset}>
-        <Icon name="trash" size={18} /> Eliminar activo
-      </button>
+        <AssetChart asset={asset} height={wide ? 380 : 240} />
+
+        <div className="detail-side">
+          <div className="detail-actions">
+            <button className="btn btn-primary" onClick={() => setModal({ type: 'tx' })}>
+              <Icon name="plus" size={18} /> {isCash ? 'Ingreso o retirada' : 'Añadir operación'}
+            </button>
+            {isRe && !pos.closed && (
+              <button className="btn" onClick={() => setModal({ type: 'val' })}>
+                <Icon name="home" size={18} /> Nueva valoración
+              </button>
+            )}
+          </div>
+
+          {isRe && (
+            <section className="card">
+              <h2 className="card-title">Valoraciones</h2>
+              {stale && (
+                <div className="inline-note">
+                  <Icon name="info" size={14} /> La última es de {fmtAgo(pos.lastValuation.date)}: conviene actualizarla.
+                </div>
+              )}
+              {vals.map((v) => (
+                <div key={v.id} className="val-row">
+                  <span className="op-meta">{fmtDate(v.date)}</span>
+                  <span className="op-amount">{money(v.value, privacy)}</span>
+                  <button className="btn-icon sm danger" aria-label={`Borrar valoración del ${fmtDate(v.date)}`} onClick={() => delValuation(v)}>
+                    <Icon name="trash" size={16} />
+                  </button>
+                </div>
+              ))}
+              {!vals.length && <div className="muted">Sin valoraciones: se usa el precio de compra.</div>}
+            </section>
+          )}
+
+          <section className="card">
+            <h2 className="card-title">Operaciones</h2>
+            <ul className="ops">
+              {(allOps ? txs : txs.slice(0, OPS_SHOWN)).map((t) => {
+                const v = opView(t);
+                const link = txLink(t);
+                const body = (
+                  <>
+                    <span className={`op-icon op-${v.icon}`}>
+                      <Icon name={v.icon} size={17} />
+                    </span>
+                    <span className="op-main">
+                      <span className="op-top">
+                        <span className="op-title">{v.title}</span>
+                        <span className="op-amount">{v.amount}</span>
+                      </span>
+                      <Meta parts={[fmtDate(t.date), ...v.detail]} />
+                      {link && <span className="op-meta">{link}</span>}
+                      {v.review && <span className="op-review">Comprueba de qué país es la retención</span>}
+                    </span>
+                    <Icon name={t.linkedTo ? 'lock' : 'chevron'} size={15} className="op-end" />
+                  </>
+                );
+                return (
+                  <li key={t.id}>
+                    {t.linkedTo ? (
+                      <div className="op" title="Se cambia desde la operación de origen">
+                        {body}
+                      </div>
+                    ) : (
+                      <button className="op" aria-haspopup="dialog" title="Editar o borrar" onClick={() => setModal({ type: 'tx', tx: t })}>
+                        {body}
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+            {txs.length > OPS_SHOWN && (
+              <button className="btn-text ops-more" onClick={() => setAllOps((x) => !x)}>
+                {allOps ? 'Ver menos' : `Ver las ${txs.length} operaciones`}
+              </button>
+            )}
+            {!txs.length && <div className="muted">Sin operaciones.</div>}
+          </section>
+
+          <button className="btn btn-danger btn-block" onClick={delAsset}>
+            <Icon name="trash" size={18} /> Eliminar activo
+          </button>
+        </div>
+      </div>
 
       {modal?.type === 'tx' && (
         <TxModal

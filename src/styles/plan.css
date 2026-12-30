@@ -1,5 +1,4 @@
 /* ---------- Plan ---------- */
-.plan-title { margin: 6px 2px 14px; font-size: 26px; font-weight: 750; letter-spacing: -0.03em; }
 .plan-card { padding: 20px 18px; margin-bottom: 16px; }
 .plan-future {
   border-color: rgba(76, 141, 234, 0.22);
@@ -21,6 +20,17 @@
 .plan-pair { display: grid; gap: 12px; margin-top: 16px; }
 .plan-box { background: var(--surface-2); border: 1px solid var(--border); border-radius: 16px; padding: 16px; }
 .plan-box-title { font-size: 14.5px; font-weight: 650; margin-bottom: 12px; }
+/* Plegada en el móvil. */
+.plan-fold { padding: 0 16px; }
+.plan-fold[open] { padding-bottom: 16px; }
+.plan-fold > summary { display: flex; align-items: center; gap: 12px; padding: 13px 0; cursor: pointer; list-style: none; }
+.plan-fold > summary::-webkit-details-marker { display: none; }
+.plan-fold > summary > span { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.plan-fold > summary .plan-box-title { margin: 0; }
+.plan-fold > summary small { font-size: 12.5px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.plan-fold > summary .icon { color: var(--muted); transition: transform 0.2s; }
+.plan-fold[open] > summary .icon { transform: rotate(90deg); }
+.plan-fold .plan-big { margin-top: 4px; }
 .plan-sub { font-size: 12.5px; color: var(--muted); font-weight: 550; margin: 16px 0 8px; }
 .plan-note { margin: 10px 0 0; font-size: 13px; line-height: 1.55; color: var(--ink-2); }
 .plan-note strong { color: var(--ink); }

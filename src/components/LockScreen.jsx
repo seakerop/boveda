@@ -99,14 +99,14 @@ function Restore({ backup, onCancel, onOpen }) {
           <div className="restore-date">
             <Icon name="calendar" size={18} />
             <span>
-              <small>Backup del</small>
+              <small>Copia del</small>
               <strong>{fmtWhen(backup.exportedAt)}</strong>
             </span>
           </div>
           <input
             type="password"
-            placeholder="Contraseña de este backup"
-            aria-label="Contraseña de este backup"
+            placeholder="Contraseña de esta copia"
+            aria-label="Contraseña de esta copia"
             value={pw}
             autoFocus
             onChange={(e) => setPw(e.target.value)}
@@ -117,22 +117,22 @@ function Restore({ backup, onCancel, onOpen }) {
         <>
           <p className="restore-warn">
             {r.equal
-              ? 'Este dispositivo ya tiene exactamente lo mismo que el backup.'
-              : 'Esta bóveda ya está en este dispositivo. Al restaurar, lo que hay ahora se sustituye por lo del backup y no se puede deshacer.'}
+              ? 'Este dispositivo ya tiene exactamente lo mismo que la copia.'
+              : 'Esta bóveda ya está en este dispositivo. Al restaurar, lo que hay ahora se sustituye por lo de la copia y no se puede deshacer.'}
           </p>
           <div className="restore-sides">
             <Summary title="Ahora" sum={r.summary} />
-            <Summary title="Backup" when={fmtWhen(backup.exportedAt)} sum={opened.summary} />
+            <Summary title="Copia" when={fmtWhen(backup.exportedAt)} sum={opened.summary} />
           </div>
           {!r.same && !r.equal && (
             <p className="bio-note">Para quedarte con las dos, cancela y cambia antes la contraseña de la que tienes aquí.</p>
           )}
         </>
       )}
-      {err && <div className="form-err">{err}</div>}
+      {err && <div className="form-err" role="alert">{err}</div>}
       {!r?.equal && (
         <button className={`btn ${r ? 'btn-danger' : 'btn-primary'}`} disabled={busy || !pw} type="submit">
-          {busy ? 'Abriendo…' : r ? 'Sustituir por el backup' : 'Restaurar'}
+          {busy ? 'Abriendo…' : r ? 'Sustituir por la copia' : 'Restaurar'}
         </button>
       )}
       <button className="btn-text restore-cancel" type="button" disabled={busy} onClick={onCancel}>
@@ -293,7 +293,7 @@ export default function LockScreen({ entry = 'none' }) {
         <div className="lock-body">
         <h1>Bóveda</h1>
         <p className="lock-sub">
-          {backup ? 'Restaura tus datos desde un backup.' : setup ? 'Crea tu bóveda. Todo se guarda cifrado en este dispositivo.' : 'Introduce tu contraseña para descifrar tus datos.'}
+          {backup ? 'Restaura tus datos desde una copia de seguridad.' : setup ? 'Crea tu bóveda. Todo se guarda cifrado en este dispositivo.' : 'Introduce tu contraseña para descifrar tus datos.'}
         </p>
         {lockNote && !backup && <p className="lock-note">{lockNote}</p>}
         {backup && <Restore backup={backup} onCancel={() => setBackup(null)} onOpen={openDoor} />}
@@ -328,7 +328,7 @@ export default function LockScreen({ entry = 'none' }) {
               </label>
             </>
           )}
-          {err && <div className="form-err">{err}</div>}
+          {err && <div className="form-err" role="alert">{err}</div>}
           <button className="btn btn-primary" disabled={busy} type="submit">
             {busy ? (setup ? 'Creando…' : 'Abriendo…') : setup ? 'Crear bóveda' : 'Desbloquear'}
           </button>
@@ -360,7 +360,7 @@ export default function LockScreen({ entry = 'none' }) {
         )}
         <div className="lock-actions">
           <button className="btn-text" onClick={() => fileRef.current?.click()}>
-            Restaurar un backup
+            Restaurar una copia
           </button>
           {stage !== 'setup' && (
             <button

@@ -50,21 +50,27 @@ function restoreTxs(d, removed, order) {
 export const sequenceBroken = (data, assetId) =>
   !validateSequence(data.transactions.filter((t) => t.assetId === assetId)).ok;
 
+// Los errores llevan cantidades. `errorHidden` dice lo mismo sin ellas, para cuando las
+// cifras están ocultas; si falta, es que `error` ya no enseña ninguna.
+export const errorText = (plan, showNumbers) => (showNumbers ? plan.error : plan.errorHidden || plan.error);
+
 function seqError(data, assetId, txs) {
   if (sequenceBroken(data, assetId)) return null;
   const v = validateSequence(txs.filter((t) => t.assetId === assetId));
   if (v.ok) return null;
   const a = data.assets.find((x) => x.id === assetId);
   if (a?.type === 'cash') {
-    return `La retirada del ${fmtDate(v.tx.date)} dejaría "${a.name}" en negativo: en esa fecha habría ${fmtPrice(
-      round(v.available, 2),
-      a.currency || 'EUR'
-    )}.`;
+    const hidden = `La retirada del ${fmtDate(v.tx.date)} dejaría "${a.name}" en negativo`;
+    return {
+      error: `${hidden}: en esa fecha habría ${fmtPrice(round(v.available, 2), a.currency || 'EUR')}.`,
+      errorHidden: `${hidden}.`,
+    };
   }
   const what = a?.type === 'realestate' ? 'el inmueble' : `${fmtQty(v.tx.qty)}`;
-  return `La venta del ${fmtDate(v.tx.date)} sería de ${what}, pero en esa fecha solo tendrías ${fmtQty(
-    round(v.available)
-  )}.`;
+  return {
+    error: `La venta del ${fmtDate(v.tx.date)} sería de ${what}, pero en esa fecha solo tendrías ${fmtQty(round(v.available))}.`,
+    errorHidden: `La venta del ${fmtDate(v.tx.date)} sería de más de lo que tendrías en esa fecha.`,
+  };
 }
 
 // Guarda (alta o edición) una operación y su ingreso enlazado.
@@ -105,7 +111,7 @@ export function planSaveTx(data, tx, cash) {
   const affected = new Set([tx.assetId, cash?.assetId, oldLinked?.assetId].filter(Boolean));
   for (const aid of affected) {
     const e = seqError(data, aid, next);
-    if (e) return { error: e };
+    if (e) return e;
   }
   return { transactions: next };
 }
@@ -142,7 +148,7 @@ export function planSaveSwap(data, swap, newAsset = null) {
   const after = { ...data, assets };
   for (const aid of new Set([from, to, old?.sell.assetId, old?.buy.assetId].filter(Boolean))) {
     const e = seqError(after, aid, next);
-    if (e) return { error: e };
+    if (e) return e;
   }
   return { transactions: next, asset: newAsset, sellId, buyId };
 }
@@ -163,7 +169,8 @@ export function planDeleteTx(data, txId) {
   const affected = new Set(data.transactions.filter((x) => ids.has(x.id)).map((x) => x.assetId));
   for (const aid of affected) {
     const e = seqError(data, aid, next);
-    if (e) return { error: `No se puede borrar: ${e.charAt(0).toLowerCase()}${e.slice(1)} Borra o ajusta antes esa operación.` };
+    const why = (t) => `No se puede borrar: ${t.charAt(0).toLowerCase()}${t.slice(1)} Borra o ajusta antes esa operación.`;
+    if (e) return { error: why(e.error), errorHidden: why(e.errorHidden) };
   }
   const removed = data.transactions.filter((x) => ids.has(x.id));
   const order = data.transactions.map((x) => x.id);

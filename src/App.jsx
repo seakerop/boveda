@@ -86,6 +86,7 @@ export default function App() {
   const scrollGoal = useRef(0); // a qué altura se abre la pantalla que entra
   const panelMemo = useRef({}); // pestaña, periodo… del panel, para encontrarlo igual al volver
   const closeOverlay = useRef(null);
+  const stepBack = useRef(null); // retroceder un paso dentro de la pantalla (importar)
   const [nav] = useState(() =>
     createNav({
       history: window.history,
@@ -93,6 +94,7 @@ export default function App() {
       modalOpen: () => !!document.querySelector('.modal-back'),
       // useModal cierra con Escape: sirve para los modales de cualquier pantalla.
       closeModal: () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })),
+      stepBack: () => !!stepBack.current?.(),
       onChange: (entry, info) => {
         if (info.closedOverlay) closeOverlay.current?.();
         scrollGoal.current = entry.scroll || 0;
@@ -129,6 +131,11 @@ export default function App() {
     window.scrollTo(0, scrollGoal.current);
     if (view !== HOME && document.activeElement === document.body) mainRef.current?.focus({ preventScroll: true });
   }, [view]);
+  // La pantalla de la contraseña puede haber quedado desplazada (por el teclado del
+  // móvil): el panel se abre arriba.
+  useLayoutEffect(() => {
+    if (stage === 'open') window.scrollTo(0, 0);
+  }, [stage]);
 
   // Al bloquear, la próxima sesión empieza en el panel principal y el botón Atrás no
   // encuentra ninguna pantalla de esta.
@@ -298,7 +305,7 @@ export default function App() {
             {view.name === 'plan' && (
               <Plan onOpenAsset={(id) => go('asset', id)} onOpenSettings={() => go('settings')} />
             )}
-            {view.name === 'import' && <ImportCsv onBack={back} />}
+            {view.name === 'import' && <ImportCsv onBack={back} stepBack={stepBack} />}
           </Suspense>
         </div>
       </main>

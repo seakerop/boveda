@@ -12,7 +12,7 @@ const STEPS = [
     text: (
       <>
         Aquí reúnes todo lo que tienes y lo que debes: criptomonedas, acciones y fondos, pisos, cuentas y préstamos. Se
-        guarda cifrado en este móvil, sin cuentas ni servidores, así que nadie más puede verlo.
+        guarda cifrado en este dispositivo, sin cuentas ni servidores, así que nadie más puede verlo.
       </>
     ),
     tip: 'Te enseño lo básico en un minuto. Puedes saltarlo cuando quieras.',
@@ -23,34 +23,24 @@ const STEPS = [
     text: (
       <>
         Con el botón <strong>+</strong>, que tienes siempre a mano. En cripto y bolsa buscas por nombre (Bitcoin, Apple, un
-        ETF…) y los precios se actualizan solos. Un piso se apunta con lo que pagaste y, de vez en cuando, una
-        valoración. El dinero del banco va como cuenta.
+        ETF…) y los precios se actualizan solos. Un piso se apunta con lo que pagaste y el dinero del banco va como
+        cuenta. Los préstamos se restan de tu patrimonio mes a mes.
       </>
     ),
+    tip: 'En la ficha de cada préstamo puedes ver cuánto ahorras si amortizas antes.',
     where: 'Botón +, abajo en el móvil y arriba en el ordenador',
   },
   {
     icon: 'coins',
-    title: 'Apunta cada operación',
+    title: 'Apunta tus operaciones',
     text: (
       <>
-        Entra en un activo y pulsa <strong>Añadir operación</strong>: compras, ventas, dividendos o alquileres. Con eso
-        la app calcula sola tu precio medio y lo que ganas. Al vender eliges a qué cuenta va el dinero, para que siga
-        contando en tu patrimonio.
+        Entra en un activo y pulsa <strong>Añadir operación</strong>: compras, ventas, permutas (cambiar una cripto por
+        otra), dividendos o alquileres. Con eso la app calcula tu precio medio y lo que ganas.
       </>
     ),
-    tip: 'Si una empresa divide sus acciones en varias (un desdoblamiento), la app te avisa y lo apuntas con un toque.',
-  },
-  {
-    icon: 'bank',
-    title: 'Tus préstamos también cuentan',
-    text: (
-      <>
-        Añade la hipoteca o cualquier préstamo desde el mismo botón +. Se resta de tu patrimonio mes a mes, te avisa antes
-        de cada revisión del euríbor y tiene un simulador para ver cuánto ahorras si amortizas antes.
-      </>
-    ),
-    where: 'Botón + → Préstamo',
+    tip: '¿Tienes ya un historial? Descarga el CSV de tu bróker o de tu plataforma de cripto e impórtalo entero.',
+    where: 'Ajustes → Importar operaciones',
   },
   {
     icon: 'chart',
@@ -58,11 +48,23 @@ const STEPS = [
     text: (
       <>
         Arriba está tu <strong>patrimonio neto</strong>: lo que tienes menos lo que debes. La{' '}
-        <strong>rentabilidad anual</strong> tiene en cuenta cuándo metiste cada euro, así que se puede comparar con lo que
-        da un depósito. En la gráfica, <strong>ganado</strong> y <strong>aportado</strong> van aparte: meter dinero no es ganarlo.
+        <strong>rentabilidad anual</strong> es lo que has ganado de media cada año, contando cuándo metiste cada
+        euro. En la gráfica, <strong>ganado</strong> y <strong>aportado</strong> van aparte: meter dinero no es ganarlo.
       </>
     ),
     tip: 'Pasa el dedo por la gráfica para ver cualquier día. También puedes verla en velas y con la línea del dinero que has puesto.',
+  },
+  {
+    icon: 'compass',
+    title: 'Mira hacia delante',
+    text: (
+      <>
+        En <strong>Plan</strong> ves dónde poner el próximo dinero para acercarte al reparto que tú elijas, cuánto podrías
+        tener dentro de unos años y qué cobros y cuotas vienen en los próximos 12 meses.
+      </>
+    ),
+    tip: 'Son cuentas con los supuestos que tú pongas, no una previsión.',
+    where: 'Plan, en la barra de secciones',
   },
   {
     icon: 'report',
@@ -85,7 +87,7 @@ const STEPS = [
         Ajustes puedes activar la huella y el bloqueo automático.
       </>
     ),
-    tip: 'Lo más importante: la contraseña no se puede recuperar. Haz un backup de vez en cuando; la app te lo recuerda cada mes.',
+    tip: 'Lo más importante: la contraseña no se puede recuperar. Haz una copia de seguridad de vez en cuando; la app te lo recuerda cada mes.',
     where: 'Ojo y candado arriba; huella en Ajustes',
   },
 ];
@@ -125,7 +127,7 @@ export default function Tour({ onDone, onAddFirst }) {
   // Hacia dónde fue el último cambio de paso: el contenido entra desde ese lado.
   const [dir, setDir] = useState(1);
   const touch = useRef(null);
-  useModal(onDone);
+  const box = useModal(onDone);
   const step = STEPS[i];
   const last = i === STEPS.length - 1;
   const jump = (k) => {
@@ -152,6 +154,8 @@ export default function Tour({ onDone, onAddFirst }) {
   return (
     <div className="modal-back tour-back">
       <div
+        ref={box}
+        tabIndex={-1}
         className="modal tour"
         role="dialog"
         aria-modal="true"

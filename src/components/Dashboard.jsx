@@ -12,7 +12,7 @@ import Notices, { useNotices } from './Notices.jsx';
 import Icon, { AssetAvatar } from './Icon.jsx';
 import { TYPES } from './AddAsset.jsx';
 import useMedia from './useMedia.js';
-import { planSaveTx } from '../lib/ops.js';
+import { errorText, planSaveTx } from '../lib/ops.js';
 
 const SEG_COLOR = Object.fromEntries(SEGMENTS.map((s) => [s.key, s.color]));
 const LINE_KEY = { total: 'line', crypto: 'c_crypto', stock: 'c_stock', realestate: 'c_realestate' };
@@ -381,7 +381,7 @@ export default function Dashboard({ memo, onOpenAsset, onOpenDebt, onOpenSetting
     if (action === 'backup') {
       try {
         const r = await exportBackup();
-        if (r.ok) notify(r.shared ? 'Backup compartido' : 'Backup descargado', { kind: 'ok' });
+        if (r.ok) notify(r.shared ? 'Copia compartida' : 'Copia descargada', { kind: 'ok' });
       } catch (e) {
         notify(String(e.message || e), { kind: 'error' });
       }
@@ -391,7 +391,7 @@ export default function Dashboard({ memo, onOpenAsset, onOpenDebt, onOpenSetting
       const [, assetId, date, from, to] = action.split(':');
       const t = { id: crypto.randomUUID(), assetId, kind: 'split', date, splitFrom: Number(from), splitTo: Number(to) };
       const plan = planSaveTx(data, t, null);
-      if (plan.error) return notify(plan.error, { kind: 'error', ms: 7000 });
+      if (plan.error) return notify(errorText(plan, privacy === 'normal'), { kind: 'error', ms: 7000 });
       mutate((d) => {
         d.transactions = plan.transactions;
         return d;
@@ -455,7 +455,7 @@ export default function Dashboard({ memo, onOpenAsset, onOpenDebt, onOpenSetting
       )}
       {privacy !== 'hidden' && hasInvest && !waiting && (
         <div className="kpis" role="group" aria-label="Lo que ganan tus inversiones">
-          <Kpi label="Ganado hoy" eur={recent.d1?.gain ?? null} pct={recent.d1?.pct} privacy={privacy} />
+          <Kpi label="Hoy" eur={recent.d1?.gain ?? null} pct={recent.d1?.pct} privacy={privacy} />
           <Kpi label="En 7 días" eur={recent.d7?.gain ?? null} pct={recent.d7?.pct} privacy={privacy} />
           <Kpi
             label="Ganado en total"
@@ -466,7 +466,7 @@ export default function Dashboard({ memo, onOpenAsset, onOpenDebt, onOpenSetting
           <Kpi
             label="Rentabilidad anual"
             pct={stats?.irrPct}
-            sub={stats?.irrPct != null ? 'TIR' : stats?.irrFailed ? 'No calculable' : stats ? 'Al cumplir un año' : ''}
+            sub={stats?.irrPct != null ? 'Media al año' : stats?.irrFailed ? 'No calculable' : stats ? 'Al cumplir un año' : ''}
             privacy={privacy}
           />
         </div>

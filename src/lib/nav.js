@@ -8,9 +8,10 @@
 // history: window.history (o uno de mentira en las pruebas).
 // onChange(entry, info): enseñar entry.view. info.closedOverlay: se ha salido de un modal de la app.
 // modalOpen / closeModal: modales que abren las pantallas por su cuenta (useModal).
+// stepBack(): la pantalla tiene pasos dentro (importar) y ha retrocedido uno: true.
 export const HOME = { name: 'dashboard' };
 
-export function createNav({ history, onChange, modalOpen = () => false, closeModal = () => {}, getScroll = () => 0, now = Date.now }) {
+export function createNav({ history, onChange, modalOpen = () => false, closeModal = () => {}, stepBack = () => false, getScroll = () => 0, now = Date.now }) {
   let session = now();
   let stack = [{ view: HOME }];
   let pos = 0;
@@ -86,6 +87,10 @@ export function createNav({ history, onChange, modalOpen = () => false, closeMod
         // Atrás con un modal abierto: se cierra el modal y la pantalla se queda.
         history.go(pos - n);
         closeModal();
+        return;
+      }
+      if (n === pos - 1 && !own && !from.overlay && stepBack()) {
+        history.go(1);
         return;
       }
       // Adelante hacia un modal que ya se cerró, o hacia algo que ya no existe.

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useBoveda } from '../lib/store.jsx';
 import { addDays, AEAT_720, AEAT_721, daysBetween, fmtAgo, fmtDate, foreignReport, todayStr } from '../lib/dates.js';
-import { fmtQty, fmtRate, money, moneySigned } from '../lib/format.js';
+import { fmtPct, fmtQty, money, moneySigned } from '../lib/format.js';
 import { paymentBeforeReview } from '../lib/loan.js';
 import { pendingSplits } from '../lib/ledger.js';
 import Icon from './Icon.jsx';
@@ -31,6 +31,7 @@ function foreignNotice(data, series, today) {
   ].filter(Boolean);
   return {
     key: `extranjero:${f.year}`,
+    normalOnly: true, // que salga ya dice que se pasa de 50.000 €
     kind: 'info',
     icon: 'report',
     title: `¿Tenías algo fuera de España a final de ${f.year}?`,
@@ -80,10 +81,10 @@ export function useNotices(positions, debtStates) {
         key: 'backup',
         kind: 'warn',
         icon: 'shield',
-        title: last ? `Último backup ${fmtAgo(last, today)}` : 'Aún no has hecho ningún backup',
-        text: 'Tus datos solo existen en este dispositivo. Si lo pierdes sin backup, no hay forma de recuperarlos.',
+        title: last ? `Última copia de seguridad ${fmtAgo(last, today)}` : 'Aún no has hecho ninguna copia de seguridad',
+        text: 'Tus datos solo existen en este dispositivo. Si lo pierdes sin una copia, no hay forma de recuperarlos.',
         action: 'backup',
-        actionLabel: 'Hacer backup',
+        actionLabel: 'Hacer copia',
         snoozeDays: 7,
       });
     }
@@ -102,7 +103,7 @@ export function useNotices(positions, debtStates) {
         icon: 'calendar',
         title: `${debt.name}: revisión el ${fmtDate(r.date)}`,
         text:
-          `Con el euríbor de hoy, el tipo pasaría al ${fmtRate(r.tin)} y la cuota a ` +
+          `Con el euríbor de hoy, el tipo pasaría al ${fmtPct(r.tin, false)} y la cuota a ` +
           `${money(r.payment, 'normal')}/mes` +
           (diff != null && Math.abs(diff) >= 0.5 ? ` (${moneySigned(diff, 'normal')} al mes).` : '.'),
         privateText: true,
@@ -162,11 +163,12 @@ export function useNotices(positions, debtStates) {
 
 const VISIBLE = 2;
 
-export default function Notices({ notices, onAction }) {
+export default function Notices({ notices: all, onAction }) {
   const { mutate, privacy, copyNow, notify } = useBoveda();
-  const [all, setAll] = useState(false);
+  const [open, setOpen] = useState(false);
+  const notices = all.filter((n) => !n.normalOnly || privacy === 'normal');
   if (!notices.length) return null;
-  const shown = all ? notices : notices.slice(0, VISIBLE);
+  const shown = open ? notices : notices.slice(0, VISIBLE);
   const hidden = notices.length - shown.length;
 
   // Lo que se resuelve aquí mismo; el resto lo lleva el panel.
@@ -235,7 +237,7 @@ export default function Notices({ notices, onAction }) {
         </div>
       ))}
       {hidden > 0 && (
-        <button className="notices-more" onClick={() => setAll(true)}>
+        <button className="notices-more" onClick={() => setOpen(true)}>
           {hidden === 1 ? 'Ver 1 aviso más' : `Ver ${hidden} avisos más`}
         </button>
       )}

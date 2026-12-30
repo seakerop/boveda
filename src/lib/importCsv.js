@@ -1,4 +1,4 @@
-// Importar operaciones desde el CSV de un broker. Todo ocurre en el dispositivo:
+// Importar operaciones desde el CSV de un bróker. Todo ocurre en el dispositivo:
 // aquí no se hace ninguna petición y lo que no se entiende sale con su motivo.
 //
 // Recorrido: bytes → texto → filas → operaciones sueltas (`op`) → emparejar cada
@@ -8,7 +8,7 @@
 // op: { line, kind, cls, isin, symbol, name, date, time, qty, price, cur, fee,
 //       feeCur, withholding, withholdingEs, swap, fx, ref, notes }
 //   cur/feeCur  divisa del precio y de la comisión (no siempre coinciden)
-//   fx          EUR por unidad de `cur` que aplicó el broker, si lo dice
+//   fx          EUR por unidad de `cur` que aplicó el bróker, si lo dice
 //   withholdingEs  la parte española de lo retenido, solo si el archivo la distingue
 //   swap        el mismo texto en las dos mitades de una permuta entre criptos
 //   ref         identifica la fila del archivo; se guarda en la operación
@@ -40,7 +40,7 @@ export function decodeCsv(bytes) {
     throw new ImportError('Es un archivo de Excel antiguo, no un CSV. Ábrelo y usa «Guardar como» → CSV.');
   }
   if (bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46) {
-    throw new ImportError('Es un PDF. Descarga el historial de tu broker en formato CSV.');
+    throw new ImportError('Es un PDF. Descarga el historial de tu bróker en formato CSV.');
   }
   let text;
   if (bytes[0] === 0xff && bytes[1] === 0xfe) text = new TextDecoder('utf-16le').decode(bytes);
@@ -506,7 +506,7 @@ function degiroAccountCols(head) {
   return Object.values(k).every((i) => i >= 0) && head[k.change + 1] === '' ? k : null;
 }
 
-// Un dividendo que el broker anula o corrige otro día viene en negativo: se descuenta
+// Un dividendo que el bróker anula o corrige otro día viene en negativo: se descuenta
 // del cobro que corrige (el del mismo importe o, si no, el último anterior que lo cubra).
 function netReversals(c, pays, same) {
   const list = [...pays.entries()].sort(([, a], [, b]) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
@@ -523,7 +523,7 @@ function netReversals(c, pays, same) {
     c.skip(r.line, `Corrección de ${r.name || r.symbol || r.isin}`, `Descontada del dividendo del ${hit.date.split('-').reverse().join('/')}.`, r.date);
   }
 }
-const VOIDED = 'El broker lo anuló después con una corrección.';
+const VOIDED = 'El bróker lo anuló después con una corrección.';
 const ORPHAN = 'Anula un dividendo que no está en este archivo: bórralo a mano si lo tienes apuntado.';
 
 // El extracto de la cuenta de Degiro: de aquí salen los dividendos, que no están
@@ -580,7 +580,7 @@ const TR_WHY = [
   [/INTEREST|INTERES/, 'Intereses: la app no los guarda como operación.'],
   [/CARD|KINDERGELD|SAVEBACK/, 'Movimiento de la tarjeta: no es una operación con un valor.'],
   [/TRANSFER|INBOUND|OUTBOUND|INPAYMENT|PAYMENT/, CASH_MOVE],
-  [/TAX|TILG|SEC_ACCOUNT/, 'Ajuste de impuestos del broker, sin una operación detrás.'],
+  [/TAX|TILG|SEC_ACCOUNT/, 'Ajuste de impuestos del bróker, sin una operación detrás.'],
   [/^FEE$/, FEE_ALONE],
   [/SPLIT/, 'Desdoblamiento: apúntalo en la ficha del valor («Desdoblamiento»).'],
   [/MERGER|EXCHANGE|SPIN|WARRANT|MATURITY|REDEMPTION|LIQUIDATION/, 'Operación de la empresa (fusión, canje, vencimiento…): apúntala a mano si te afecta.'],
@@ -625,7 +625,7 @@ function parseTradeRepublic(rows, h, head) {
     } else if (trade) {
       const kind = trade[2] === 'BUY' ? 'buy' : 'sell';
       const notes = [];
-      if (tax < 0) notes.push(kind === 'buy' ? 'La comisión incluye el impuesto de la compra.' : 'El impuesto que retuvo el broker en la venta no se guarda.');
+      if (tax < 0) notes.push(kind === 'buy' ? 'La comisión incluye el impuesto de la compra.' : 'El impuesto que retuvo el bróker en la venta no se guarda.');
       c.add({
         ...base, kind, notes,
         qty: Math.abs(shares ?? NaN),
@@ -642,7 +642,7 @@ function parseTradeRepublic(rows, h, head) {
     d.off = true;
     if (twin) {
       twin.off = true;
-      c.skip(twin.base.line, `Dividendo de ${twin.what}`, 'El broker lo anuló después con una corrección.', twin.base.date);
+      c.skip(twin.base.line, `Dividendo de ${twin.what}`, 'El bróker lo anuló después con una corrección.', twin.base.date);
     }
     c.skip(d.base.line, `Corrección de ${d.what}`, twin ? 'Anula un dividendo anterior.' : 'Anula un dividendo que no está en este archivo: bórralo a mano si lo tienes apuntado.', d.base.date);
   }
@@ -729,7 +729,7 @@ function parseIbkr(rows) {
       continue;
     }
     if (t.code.split(/[;,\s]+/).includes('Ca')) {
-      c.skip(t.line, t.symbol, 'Operación cancelada por el broker.', date);
+      c.skip(t.line, t.symbol, 'Operación cancelada por el bróker.', date);
       continue;
     }
     const info = instruments.get(t.symbol) || {};
@@ -1206,7 +1206,7 @@ export function missingFx(ops, targetOf, fxCache) {
   return [...need];
 }
 
-// La operación en la divisa del activo, con el cambio de su día. Si el broker da
+// La operación en la divisa del activo, con el cambio de su día. Si el bróker da
 // su propio cambio, manda ese: es lo que se pagó de verdad en euros.
 export function toTx(op, target, fxCache) {
   if (op.kind === 'split') return { tx: { kind: 'split', date: op.date, splitFrom: op.splitFrom, splitTo: op.splitTo } };
@@ -1282,7 +1282,7 @@ export function markDuplicates(items, transactions) {
   for (const it of items) {
     if (dup.has(it.key) || !it.tx) continue;
     const t = (byAsset.get(slot(it.assetId, it.tx)) || []).find(
-      // Otra fila del mismo broker con distinta referencia es otra operación.
+      // Otra fila del mismo bróker con distinta referencia es otra operación.
       (x) => !used.has(x.id) && !(x.importRef && refSource(x.importRef) === refSource(it.ref)) && sameTx(it.tx, x)
     );
     if (t) {

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useBoveda } from '../lib/store.jsx';
 import { SEGMENTS, todayStr } from '../lib/portfolio.js';
 import { euriborMap, loanState } from '../lib/loan.js';
-import { fmtCompactEur, fmtEurCents, fmtPct, fmtRate, HIDDEN, money, numToInput, parseNum } from '../lib/format.js';
+import { fmtCompactEur, fmtEurCents, fmtPct, HIDDEN, money, numToInput, parseNum } from '../lib/format.js';
 import { fmtDate, fmtMonthYear } from '../lib/dates.js';
 import {
   goalDates,
@@ -23,6 +23,8 @@ import {
   upcomingCash,
 } from '../lib/plan.js';
 import Icon from './Icon.jsx';
+import PageHead from './PageHead.jsx';
+import useMedia from './useMedia.js';
 import NumberInput from './NumberInput.jsx';
 
 const SEG = Object.fromEntries(SEGMENTS.map((s) => [s.key, s]));
@@ -139,6 +141,31 @@ function Field({ label, hint, k, form, privacy, suffix, placeholder }) {
   );
 }
 
+// Parte que en el móvil va plegada, con lo importante en la línea de debajo del título.
+function FoldBox({ title, sub, className = '', children }) {
+  const wide = useMedia('(min-width: 760px)');
+  if (wide) {
+    return (
+      <div className={`plan-box ${className}`}>
+        <div className="plan-box-title">{title}</div>
+        {children}
+      </div>
+    );
+  }
+  return (
+    <details className={`plan-box plan-fold ${className}`}>
+      <summary>
+        <span>
+          <span className="plan-box-title">{title}</span>
+          <small>{sub}</small>
+        </span>
+        <Icon name="chevron" size={15} />
+      </summary>
+      {children}
+    </details>
+  );
+}
+
 function PlanHead({ icon, title, children }) {
   return (
     <div className="plan-head">
@@ -182,6 +209,7 @@ const amountWidth = (t) => {
 function NextMoney({ form, positions, privacy, targets, onOpenAsset, onOpenSettings }) {
   const { plan } = form;
   const [openType, setOpenType] = useState(null);
+  const wide = useMedia('(min-width: 760px)');
   const open = useMemo(() => positions.filter((p) => !p.closed), [positions]);
   const values = useMemo(() => {
     const v = {};
@@ -208,8 +236,8 @@ function NextMoney({ form, positions, privacy, targets, onOpenAsset, onOpenSetti
             ))}
           </div>
           <p>
-            Falta el punto de partida: <strong>cuánto quieres tener de cada cosa</strong>. Por ejemplo, 60 % en bolsa, 10 % en
-            cripto y 30 % en cash.
+            Falta el punto de partida: <strong>cuánto quieres tener de cada cosa</strong>. Por ejemplo, 60% en bolsa, 10% en
+            cripto y 30% en cash.
           </p>
           <button className="btn btn-primary" onClick={onOpenSettings}>
             <Icon name="target" size={17} /> Fijar mi reparto objetivo
@@ -289,7 +317,7 @@ function NextMoney({ form, positions, privacy, targets, onOpenAsset, onOpenSetti
               <small>
                 {plan.withHomes
                   ? 'Los porcentajes son sobre todos tus activos. Lo que caiga en Inmuebles es dinero que apartar: para una entrada, una reforma…'
-                  : hide || !biggest || !(targets.realestate > 0)
+                  : hide || !wide || !biggest || !(targets.realestate > 0)
                     ? 'Un piso no se compra con un aporte, así que el dinero se reparte solo entre lo demás.'
                     : `Un piso no se compra con un aporte, así que el dinero se reparte solo entre lo demás, con las proporciones de tu objetivo: ${SEG[biggest.key].label} es el ${fmtPct(targets[biggest.key], false)} del total y el ${pct1(biggest.target)} de esta parte.`}
               </small>
@@ -649,8 +677,11 @@ function Future({ form, positions, loans, privacy, today }) {
           )}
         </div>
 
-        <div className="plan-side plan-box">
-          <div className="plan-box-title">Tus supuestos</div>
+        <FoldBox
+          title="Tus supuestos"
+          className="plan-side"
+          sub={hide ? 'Ocultos' : `${privacy === 'normal' ? `Ahorras ${eur(plan.monthly || 0)} al mes · ` : ''}bolsa ${fmtPct(plan.returnPct, false)} al año`}
+        >
           <div className="plan-fields">
             <Field label="Ahorro al mes" k="monthly" suffix="€" placeholder="0" form={form} privacy={privacy} />
             <div className="plan-field">
@@ -675,22 +706,36 @@ function Future({ form, positions, loans, privacy, today }) {
           <button className="btn-text" onClick={form.reset}>
             <Icon name="undo" size={14} /> Volver a los porcentajes de partida
           </button>
-        </div>
+        </FoldBox>
       </div>
 
       {!empty && (
         <div className="plan-pair">
-          <div className="plan-box">
-            <div className="plan-box-title">¿Tienes una meta?</div>
+          <FoldBox
+            title="¿Tienes una meta?"
+            sub={
+              hide
+                ? 'Oculta'
+                : !plan.goal
+                  ? 'Escribe una cifra y verás cuándo podrías llegar'
+                  : !goals.mid
+                    ? `No se llega en ${MAX_YEARS} años`
+                    : goals.mid.m === 0
+                      ? 'Ya has llegado'
+                      : `Llegarías hacia ${yearOf(goals.mid.date)}`
+            }
+          >
             <Field label="Quiero llegar a" k="goal" suffix="€" placeholder="300.000" form={form} privacy={privacy} />
             {plan.goal && !hide ? (
               <GoalText goals={goals} plan={plan} need={need} privacy={privacy} endYear={yearOf(end.date)} />
             ) : (
               !hide && <p className="plan-note">De patrimonio neto, en dinero de hoy. Verás hacia qué año podrías llegar.</p>
             )}
-          </div>
-          <div className="plan-box">
-            <div className="plan-box-title">Si vivieras de ello</div>
+          </FoldBox>
+          <FoldBox
+            title="Si vivieras de ello"
+            sub={!hasInvestable ? 'De momento no hay nada invertible' : privacy === 'normal' ? `Hasta ${wd(end, 'high')} al mes en ${yearOf(end.date)}` : 'Oculto'}
+          >
             {hasInvestable ? (
               <>
                 <div className="plan-big">
@@ -709,7 +754,7 @@ function Future({ form, positions, loans, privacy, today }) {
                 </div>
                 <p className="plan-note">
                   {privacy === 'normal' && <>Hoy serían {wd(now, 'mid')} al mes. </>}
-                  Es la <strong>regla del 4 %</strong>: sacar cada año un 4 % de lo invertible (bolsa, cripto y cash). La vivienda no
+                  Es la <strong>regla del 4%</strong>: sacar cada año un 4% de lo invertible (bolsa, cripto y cash). La vivienda no
                   cuenta, porque no se puede ir vendiendo a trozos.
                 </p>
                 <p className="plan-note">
@@ -724,7 +769,7 @@ function Future({ form, positions, loans, privacy, today }) {
                 cuenta, porque no se puede ir vendiendo a trozos.
               </p>
             )}
-          </div>
+          </FoldBox>
         </div>
       )}
 
@@ -1055,7 +1100,7 @@ function Upcoming({ data, positions, loans, privacy, today }) {
                   {x.kind === 'review'
                     ? hide
                       ? 'cambia el tipo de interés'
-                      : `tipo al ${fmtRate(x.tin)} con el euríbor de ahora`
+                      : `tipo al ${fmtPct(x.tin, false)} con el euríbor de ahora`
                     : x.kind === 'end'
                       ? 'desde aquí, sin esa cuota'
                       : x.kind === 'cuota'
@@ -1145,7 +1190,7 @@ export default function Plan({ onOpenAsset, onOpenSettings }) {
   }, [data, today]);
   return (
     <div className="plan">
-      <h1 className="plan-title">Plan</h1>
+      <PageHead title="Plan" />
       <NextMoney
         form={form}
         positions={positions}

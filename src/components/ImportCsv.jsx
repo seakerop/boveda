@@ -35,6 +35,8 @@ import {
   valueKey,
 } from '../lib/importCsv.js';
 import Icon, { AssetAvatar } from './Icon.jsx';
+import PageHead from './PageHead.jsx';
+import SearchRow from './SearchRow.jsx';
 
 const STEPS = [
   { key: 'file', label: 'Archivo' },
@@ -85,9 +87,9 @@ function Skipped({ skipped }) {
   if (!skipped.length) return null;
   return (
     <section className="card">
-      <div className="card-title">
+      <h2 className="card-title">
         <Icon name="info" size={16} /> No se importa · {skipped.length.toLocaleString('es-ES')}
-      </div>
+      </h2>
       <div className="imp-skips">
         {groups.map(([reason, list]) => (
           <details key={reason} className="imp-skip">
@@ -159,7 +161,7 @@ function DropZone({ onFile, busy }) {
       <strong className="imp-drop-mouse">{over ? 'Suéltalo aquí' : 'Arrastra aquí el archivo CSV'}</strong>
       <strong className="imp-drop-touch">Elige el archivo CSV</strong>
       <span className="imp-drop-sub imp-drop-mouse">o pulsa para buscarlo en tu ordenador</span>
-      <span className="imp-drop-sub imp-drop-touch">Descárgalo antes de tu broker</span>
+      <span className="imp-drop-sub imp-drop-touch">Descárgalo antes de tu bróker</span>
     </label>
   );
 }
@@ -196,9 +198,9 @@ function Mapping({ res, gen, setGen, parsed, gap }) {
 
   return (
     <section className="card">
-      <div className="card-title">
+      <h2 className="card-title">
         <Icon name="swap" size={16} /> Qué es cada columna
-      </div>
+      </h2>
       <p className="muted imp-lead">
         No conozco este formato, así que dime qué contiene cada columna. He rellenado lo que he podido: repásalo con las
         primeras filas del archivo.
@@ -457,15 +459,11 @@ function ValueCard({ value, match, find, assets, opCur, priceCache, onSearch, on
             <button className="btn">Buscar</button>
           </form>
           {find?.loading && <div className="muted">Buscando…</div>}
-          {find?.err && <div className="form-err">No se ha podido buscar: revisa la conexión.</div>}
+          {find?.err && <div className="form-err" role="alert">No se ha podido buscar: revisa la conexión.</div>}
           {!find?.loading && !find?.err && find?.results?.length === 0 && <div className="muted">Sin resultados.</div>}
           <div className="search-results">
             {(find?.results || []).map((r) => (
-              <button key={(r.cgId || r.ySymbol) + r.symbol} className="search-row" onClick={() => onPick(r)}>
-                <span className="search-sym">{r.symbol}</span>
-                <span className="search-name">{r.name}</span>
-                <span className="search-detail">{r.detail}</span>
-              </button>
+              <SearchRow key={(r.cgId || r.ySymbol) + r.symbol} r={r} onPick={onPick} />
             ))}
           </div>
           {own.length > 0 && (
@@ -497,15 +495,19 @@ function ValueCard({ value, match, find, assets, opCur, priceCache, onSearch, on
   );
 }
 
-// Una operación, con las cifras tal y como vienen en el archivo.
+// Una operación, en la divisa del archivo. El total lleva la comisión, como en la ficha.
 function OpRow({ it, on, half, onToggle, show }) {
   const { op } = it;
   const price = (v, c) => (show ? fmtPrice(v, c) : HIDDEN);
   const meta = [];
   if (op.kind === 'buy' || op.kind === 'sell') {
     meta.push(show ? `${fmtQty(op.qty)} × ${fmtPrice(op.price, op.cur)}` : HIDDEN);
-    if (op.fee > 0) meta.push(`comisión ${price(op.fee, op.feeCur)}`);
+    if (op.fee > 0) {
+      const how = op.feeCur !== op.cur ? 'aparte' : op.kind === 'buy' ? 'incluida' : 'descontada';
+      meta.push(`comisión de ${price(op.fee, op.feeCur)} ${how}`);
+    }
   } else if (op.kind === 'income' && op.withholding > 0) meta.push(`retención ${price(op.withholding, op.cur)}`);
+  const fee = op.fee > 0 && op.feeCur === op.cur ? (op.kind === 'buy' ? op.fee : -op.fee) : 0;
   const notes = [...op.notes];
   if (half && on) notes.push(`Su otra mitad se queda fuera: esta se guarda como una ${op.kind === 'buy' ? 'compra' : 'venta'} normal.`);
   if (it.dup === 'ref') notes.unshift('Ya la importaste.');
@@ -524,7 +526,7 @@ function OpRow({ it, on, half, onToggle, show }) {
               ? show
                 ? `${fmtQty(op.splitFrom)} → ${fmtQty(op.splitTo)}`
                 : HIDDEN
-              : price(op.kind === 'income' ? op.qty : op.qty * op.price, op.cur)}
+              : price(op.kind === 'income' ? op.qty : op.qty * op.price + fee, op.cur)}
           </span>
         </span>
         {meta.length > 0 && <span className="imp-op-meta">{meta.join(' · ')}</span>}
@@ -603,7 +605,7 @@ function AssetGroup({ asset, isNew, items, selected, isHalf, onToggle, onSet, pr
 
 // ---------- pantalla ----------
 
-export default function ImportCsv({ onBack }) {
+export default function ImportCsv({ onBack, stepBack }) {
   const { data, mutate, notify, dismissToast, forgetPrices, privacy } = useBoveda();
   const show = privacy === 'normal';
   const [step, setStep] = useState('file');
@@ -867,23 +869,28 @@ export default function ImportCsv({ onBack }) {
     });
   }
 
-  function back() {
+  // Un paso atrás, con la flecha o con el botón del móvil. False: ya no quedan pasos y se sale.
+  function goBack() {
     if (step === 'match') setStep('file');
     else if (step === 'review') setStep('match');
-    else onBack();
+    else if (step === 'file' && file) clearFile();
+    else return false;
+    return true;
   }
+  useEffect(() => {
+    stepBack.current = goBack;
+    return () => {
+      stepBack.current = null;
+    };
+  });
 
   return (
     <div className="imp">
-      <div className="detail-head">
-        <button className="btn-icon" aria-label="Volver" onClick={back}>
-          <Icon name="back" />
-        </button>
-        <div className="detail-titles">
-          <h1 className="detail-title">Importar operaciones</h1>
-          <div className="detail-sub">{file && step !== 'file' ? file.name : 'Desde el CSV de tu broker'}</div>
-        </div>
-      </div>
+      <PageHead
+        title="Importar operaciones"
+        sub={file && step !== 'file' ? file.name : 'Desde el CSV de tu bróker'}
+        onBack={() => goBack() || onBack()}
+      />
       <Steps step={step} />
 
       {step === 'file' && !file && (
@@ -899,9 +906,9 @@ export default function ImportCsv({ onBack }) {
             </div>
           )}
           <section className="card">
-            <div className="card-title">
+            <h2 className="card-title">
               <Icon name="report" size={16} /> Archivos que reconoce
-            </div>
+            </h2>
             <ul className="imp-formats">
               {FORMATS.map((f) => (
                 <li key={f.id}>
@@ -910,7 +917,7 @@ export default function ImportCsv({ onBack }) {
                 </li>
               ))}
               <li>
-                <strong>Otro broker</strong>
+                <strong>Otro bróker</strong>
                 <span>También sirve: tú dices qué es cada columna</span>
               </li>
             </ul>
@@ -1044,7 +1051,7 @@ export default function ImportCsv({ onBack }) {
 
           {fxBusy && <div className="muted imp-wait">Descargando el cambio histórico de {needFx}…</div>}
           {needFx && !fxBusy && (
-            <div className="imp-error">
+            <div className="imp-error" role="alert">
               <Icon name="alert" size={18} />
               <div>
                 <strong>Falta el cambio de {needFx} a euros</strong>

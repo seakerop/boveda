@@ -6,6 +6,7 @@ import { AEAT_720, AEAT_721, fmtAgo } from '../lib/dates.js';
 import { numToInput, parseNum } from '../lib/format.js';
 import Icon from './Icon.jsx';
 import NumberInput from './NumberInput.jsx';
+import PageHead from './PageHead.jsx';
 import PasswordMeter, { pwStrength } from './PasswordMeter.jsx';
 import { setVaultAnimPref, vaultAnimEnabled } from './VaultDoor.jsx';
 
@@ -69,7 +70,7 @@ function Msg({ text }) {
   if (!text) return null;
   const ok = text.startsWith('✓');
   return (
-    <div className={ok ? 'form-ok' : 'form-err'} role="status">
+    <div className={ok ? 'form-ok' : 'form-err'} role={ok ? 'status' : 'alert'}>
       {ok ? text.slice(2) : text}
     </div>
   );
@@ -148,7 +149,7 @@ function Backups() {
   const backup = (opts) =>
     run(async () => {
       const r = await exportBackup(opts);
-      if (r.ok) notify(r.shared ? 'Backup compartido' : 'Backup descargado', { kind: 'ok' });
+      if (r.ok) notify(r.shared ? 'Copia compartida' : 'Copia descargada', { kind: 'ok' });
     });
   const copy = (fn) =>
     run(async () => {
@@ -170,7 +171,7 @@ function Backups() {
         </div>
         <div className="set-actions">
           <button className="btn btn-primary" onClick={() => backup()} disabled={busy}>
-            <Icon name="share" size={18} /> {share ? 'Compartir backup' : 'Descargar backup'}
+            <Icon name="share" size={18} /> {share ? 'Compartir copia' : 'Descargar copia'}
           </button>
           {share && (
             <button className="btn" onClick={() => backup({ download: true })} disabled={busy}>
@@ -230,7 +231,7 @@ function Backups() {
         </p>
       )}
       <p className="set-note set-pad">
-        Para recuperar una copia: bloquea la app y toca «Restaurar un backup».
+        Para recuperar una copia: bloquea la app y toca «Restaurar una copia».
         {!persisted && ' Este navegador puede borrar los datos de la app si se queda sin espacio: no te quedes sin copia.'}
       </p>
     </Group>
@@ -413,7 +414,7 @@ function Targets() {
   function save() {
     setErr('');
     if (Object.values(nums).some((v) => !Number.isFinite(v) || v < 0 || v > 100)) return setErr('Cada objetivo va de 0 a 100.');
-    if (Math.abs(sum - 100) > 0.5) return setErr(`Tienen que sumar 100 % (ahora suman ${numToInput(Math.round(sum * 10) / 10)} %).`);
+    if (Math.abs(sum - 100) > 0.5) return setErr(`Tienen que sumar 100% (ahora suman ${numToInput(Math.round(sum * 10) / 10)}%).`);
     mutate((d) => {
       d.settings.targets = nums;
       return d;
@@ -449,9 +450,9 @@ function Targets() {
         ))}
       </div>
       <div className={`targets-sum ${Math.abs(sum - 100) <= 0.5 ? 'up' : ''}`}>
-        Suma: {numToInput(Math.round(sum * 10) / 10)} %
+        Suma: {numToInput(Math.round(sum * 10) / 10)}%
       </div>
-      {err && <div className="form-err">{err}</div>}
+      {err && <div className="form-err" role="alert">{err}</div>}
       <div className="set-actions">
         <button className="btn btn-primary" onClick={save}>
           Guardar objetivo
@@ -554,11 +555,12 @@ function Wipe() {
 }
 
 export default function Settings({ onOpenTour, onOpenImport }) {
-  const { data, demo } = useBoveda();
+  const { data, demo, privacy } = useBoveda();
+  const hidden = privacy === 'hidden';
   const targets = data.settings.targets;
   return (
     <div className="settings">
-      <h1 className="set-title">Ajustes</h1>
+      <PageHead title="Ajustes" />
       {/* En la cartera de ejemplo no hay bóveda que guardar, proteger ni borrar. */}
       {!demo && <Backups />}
       {!demo && <Security />}
@@ -567,14 +569,16 @@ export default function Settings({ onOpenTour, onOpenImport }) {
           icon="target"
           title="Reparto objetivo"
           sub={
-            targets
-              ? SEGMENTS.filter((s) => targets[s.key] > 0)
-                  .map((s) => `${s.label} ${numToInput(targets[s.key])} %`)
-                  .join(' · ')
-              : 'Cuánto quieres tener en cada tipo de activo'
+            !targets
+              ? 'Cuánto quieres tener en cada tipo de activo'
+              : hidden
+                ? 'Oculto'
+                : SEGMENTS.filter((s) => targets[s.key] > 0)
+                    .map((s) => `${s.label} ${numToInput(targets[s.key])}%`)
+                    .join(', ')
           }
         >
-          <Targets />
+          {hidden ? <p>Está oculto. Muestra las cifras para verlo o cambiarlo.</p> : <Targets />}
         </Fold>
         <Fold icon="bank" title="Bienes fuera de España" sub={abroadSub(data.settings.abroad)}>
           <Abroad />
