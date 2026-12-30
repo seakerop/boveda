@@ -813,7 +813,7 @@ details > summary.card-title::-webkit-details-marker { display: none; }
 .toast-close:hover { color: var(--ink); background: rgba(255, 255, 255, 0.06); }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
 
 /* ---------- ajustes tras la revisión ---------- */
