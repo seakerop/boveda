@@ -12,7 +12,7 @@ import NumberInput from './NumberInput.jsx';
 
 const SEG_COLOR = Object.fromEntries(SEGMENTS.map((s) => [s.key, s.color]));
 
-const TYPES = [
+export const TYPES = [
   { key: 'crypto', label: 'Cripto', icon: 'coins', hint: 'Bitcoin, Ethereum… precio automático' },
   { key: 'stock', label: 'Bolsa', icon: 'chart', hint: 'Acciones, ETF y fondos' },
   { key: 'realestate', label: 'Inmueble', icon: 'home', hint: 'Valoración manual' },
@@ -22,13 +22,15 @@ const TYPES = [
 
 const CURRENCIES = ['EUR', 'USD', 'GBP', 'CHF'];
 
-export default function AddAsset({ onClose }) {
+// initialType: abre ya en ese tipo (los atajos de la bóveda vacía).
+export default function AddAsset({ onClose, initialType = null }) {
   const { mutate, data, notify } = useBoveda();
   useModal(onClose);
-  const [type, setType] = useState(null);
+  const [type, setType] = useState(initialType);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState([]);
   const [searching, setSearching] = useState(false);
+  const [searched, setSearched] = useState(''); // última búsqueda terminada
   const [picked, setPicked] = useState(null);
   const [err, setErr] = useState('');
   const timer = useRef(null);
@@ -71,7 +73,10 @@ export default function AddAsset({ onClose }) {
       setErr('');
       try {
         const r = type === 'crypto' ? await searchCrypto(query.trim()) : await searchStock(query.trim());
-        if (seq === searchSeq.current) setResults(r);
+        if (seq === searchSeq.current) {
+          setResults(r);
+          setSearched(query.trim());
+        }
       } catch (e) {
         if (seq === searchSeq.current) setErr('No se pudo buscar: ' + String(e.message || e));
       } finally {
@@ -156,7 +161,7 @@ export default function AddAsset({ onClose }) {
       id: assetId,
       type,
       name: isMarket ? picked.name : name.trim(),
-      symbol: isMarket ? picked.symbol : name.trim().slice(0, 14),
+      symbol: isMarket ? picked.symbol : name.trim(),
       ...(picked?.cgId ? { cgId: picked.cgId } : {}),
       ...(picked?.ySymbol ? { ySymbol: picked.ySymbol } : {}),
       ...(type === 'cash' ? { currency } : {}),
@@ -258,7 +263,7 @@ export default function AddAsset({ onClose }) {
               <button
                 key={t.key}
                 className="type-card"
-                style={{ '--seg': t.key === 'debt' ? 'var(--bad)' : SEG_COLOR[t.key] }}
+                style={{ '--seg': t.key === 'debt' ? 'var(--debt)' : SEG_COLOR[t.key] }}
                 onClick={() => setType(t.key)}
               >
                 <span className="type-icon">
@@ -280,7 +285,10 @@ export default function AddAsset({ onClose }) {
               onChange={(e) => setQuery(e.target.value)}
               aria-label="Buscar activo"
             />
-            {searching && <div className="muted">Buscando…</div>}
+            {searching && <div className="muted" role="status">Buscando…</div>}
+            {!searching && !err && query.trim().length >= 2 && searched === query.trim() && !results.length && (
+              <div className="muted" role="status">Nada con ese nombre. Prueba con el símbolo (por ejemplo, TEF.MC).</div>
+            )}
             <div className="search-results">
               {results.map((r) => (
                 <button key={(r.cgId || r.ySymbol) + r.symbol} className="search-row" onClick={() => pick(r)}>
@@ -290,7 +298,7 @@ export default function AddAsset({ onClose }) {
                 </button>
               ))}
             </div>
-            {err && <div className="form-err">{err}</div>}
+            {err && <div className="form-err" role="alert">{err}</div>}
           </div>
         )}
 
@@ -398,7 +406,7 @@ export default function AddAsset({ onClose }) {
                 {fmtQty(nQty)} unidades. Si esa cifra no cuadra con lo que invertiste, revisa cantidad y precio.
               </div>
             )}
-            {err && <div className="form-err">{err}</div>}
+            {err && <div className="form-err" role="alert">{err}</div>}
             <button className="btn btn-primary" onClick={save}>
               Guardar
             </button>
@@ -492,7 +500,7 @@ export default function AddAsset({ onClose }) {
                 tu cuota real, revisa capital, TIN o plazo.
               </div>
             )}
-            {err && <div className="form-err">{err}</div>}
+            {err && <div className="form-err" role="alert">{err}</div>}
             <button className="btn btn-primary" onClick={saveDebt}>
               Guardar
             </button>

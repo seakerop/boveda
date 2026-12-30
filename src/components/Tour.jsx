@@ -22,12 +22,12 @@ const STEPS = [
     title: 'Añade lo que tienes',
     text: (
       <>
-        Con el botón <strong>+</strong> de abajo, en el centro. En cripto y bolsa buscas por nombre (Bitcoin, Apple, un
+        Con el botón <strong>+</strong>, que tienes siempre a mano. En cripto y bolsa buscas por nombre (Bitcoin, Apple, un
         ETF…) y los precios se actualizan solos. Un piso se apunta con lo que pagaste y, de vez en cuando, una
         valoración. El dinero del banco va como cuenta.
       </>
     ),
-    where: 'Botón + del panel',
+    where: 'Botón +, abajo en el móvil y arriba en el ordenador',
   },
   {
     icon: 'coins',
@@ -59,22 +59,22 @@ const STEPS = [
       <>
         Arriba está tu <strong>patrimonio neto</strong>: lo que tienes menos lo que debes. La{' '}
         <strong>rentabilidad anual</strong> tiene en cuenta cuándo metiste cada euro, así que se puede comparar con lo que
-        da un depósito. En la gráfica, la línea discontinua es el dinero que has puesto tú: la distancia hasta las velas es
-        lo que has ganado.
+        da un depósito. En la gráfica, <strong>ganado</strong> y <strong>aportado</strong> van aparte: meter dinero no es ganarlo.
       </>
     ),
+    tip: 'Pasa el dedo por la gráfica para ver cualquier día. También puedes verla en velas y con la línea del dinero que has puesto.',
   },
   {
     icon: 'report',
     title: 'La renta, más fácil',
     text: (
       <>
-        En <strong>Informe para la renta</strong> tienes, año a año, lo que ganaste o perdiste al vender, calculado como lo
+        En <strong>Renta</strong> tienes, año a año, lo que ganaste o perdiste al vender, calculado como lo
         hace Hacienda, y los dividendos con su retención. Se puede exportar para tenerlo a mano al hacer la declaración.
       </>
     ),
     tip: 'Es una ayuda para no hacer cuentas a mano: revisa las cifras antes de presentarla.',
-    where: 'Al final del panel',
+    where: 'Renta, en la barra de secciones',
   },
   {
     icon: 'eye',

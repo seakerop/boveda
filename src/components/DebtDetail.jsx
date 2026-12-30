@@ -66,7 +66,7 @@ function RegisterModal({ debt, onClose }) {
               </button>
             </div>
           </div>
-          {err && <div className="form-err">{err}</div>}
+          {err && <div className="form-err" role="alert">{err}</div>}
           <button className="btn btn-primary" onClick={save}>Guardar</button>
         </div>
       </div>
@@ -187,11 +187,8 @@ export default function DebtDetail({ debtId, onBack }) {
         <div className="detail-titles">
           <div className="detail-title">{debt.name}</div>
           <div className="detail-sub">
-            {debt.rate.type === 'variable'
-              ? `Euríbor 12M + ${fmtRate(debt.rate.spread)} · revisión cada ${debt.rate.reviewMonths} meses · tipo actual ${fmtRate(st.currentTin)}`
-              : `TIN ${fmtRate(debt.rate.tin)} fijo`}
-            {' · '}cuota el día {debt.paymentDay}
-            {linked ? ` · ligado a ${linked.name}` : ''}
+            {debt.rate.type === 'variable' ? `Euríbor + ${fmtRate(debt.rate.spread)}` : 'Tipo fijo'}
+            {linked ? ` · ${linked.name}` : ''}
           </div>
         </div>
       </div>
@@ -199,17 +196,23 @@ export default function DebtDetail({ debtId, onBack }) {
       <section className="card">
         <div className="stat-hero">
           <div className="stat-label">Capital pendiente</div>
-          <div className="stat-hero-value down">−{money(st.balance, privacy)}</div>
+          <div className="stat-hero-value">−{money(st.balance, privacy)}</div>
         </div>
         <div className="stats-grid">
           <div className="stat">
             <div className="stat-label">Cuota</div>
             <div className="stat-value">{st.currentPayment != null ? `${money(st.currentPayment, privacy)}/mes` : '—'}</div>
+            <div className="stat-sub">El día {debt.paymentDay} de cada mes</div>
           </div>
           <div className="stat">
             <div className="stat-label">Te queda</div>
             <div className="stat-value">{fmtMonths(st.remainingMonths)}</div>
             <div className="stat-sub">Fin en {fmtMonthYear(st.endDate)}</div>
+          </div>
+          <div className="stat">
+            <div className="stat-label">{debt.rate.type === 'variable' ? 'Tipo actual' : 'TIN'}</div>
+            <div className="stat-value">{fmtRate(debt.rate.type === 'variable' ? st.currentTin : debt.rate.tin)}</div>
+            {debt.rate.type === 'variable' && <div className="stat-sub">Se revisa cada {debt.rate.reviewMonths} meses</div>}
           </div>
           <div className="stat">
             <div className="stat-label">Intereses por pagar</div>
@@ -263,7 +266,7 @@ export default function DebtDetail({ debtId, onBack }) {
                 <>Aportación única de <strong>{money(nAmount, privacy)}</strong> hoy.</>
               )}{' '}
               Para comparar: sin tocar nada pagarías{' '}
-              <strong className="down">{money(st.interestRemaining, privacy)}</strong> de intereses y acabarías en{' '}
+              <strong>{money(st.interestRemaining, privacy)}</strong> de intereses y acabarías en{' '}
               <strong>{fmtMonthYear(st.endDate)}</strong>.
             </div>
           </>
@@ -307,10 +310,12 @@ export default function DebtDetail({ debtId, onBack }) {
 
       <section className="card">
         <details>
-          <summary className="card-title" style={{ cursor: 'pointer' }}>
-            Cuadro de amortización ({futureRows.filter((r) => r.kind === 'cuota').length} cuotas restantes)
+          <summary className="card-title">
+            Cuadro de amortización
+            <span className="summary-note">{futureRows.filter((r) => r.kind === 'cuota').length} cuotas</span>
+            <Icon name="chevron" size={15} className="summary-chev" />
           </summary>
-          <div className="table-scroll">
+          <div className="table-scroll" tabIndex={0} role="region" aria-label="Cuadro de amortización">
             <table className="schedule">
               <thead>
                 <tr><th>#</th><th>Fecha</th><th>Cuota</th><th>Intereses</th><th>Capital</th><th>Pendiente</th></tr>
