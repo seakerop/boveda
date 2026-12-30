@@ -894,7 +894,7 @@ export default function AssetDetail({ assetId, onBack }) {
         </button>
         <AssetAvatar asset={asset} color={seg?.color} size={40} />
         <div className="detail-titles">
-          <div className="detail-title">{asset.symbol || asset.name}</div>
+          <div className="detail-title">{isRe || isCash ? asset.name : asset.symbol || asset.name}</div>
           <div className="detail-sub">
             {asset.name} · {seg?.label}
             {pos.cur !== 'EUR' && ` · opera en ${pos.cur}`}
@@ -917,7 +917,7 @@ export default function AssetDetail({ assetId, onBack }) {
         <div className="stats-grid">
           {linkedDebt != null && !pos.closed && (
             <>
-              <Stat label="Deuda pendiente" cls="down">
+              <Stat label="Deuda pendiente">
                 −{money(linkedDebt, privacy)}
               </Stat>
               <Stat label="Lo que es tuyo" cls="up" sub="Valor menos deuda">
