@@ -1,0 +1,6 @@
+Fecha,Hora,Fecha valor,Producto,ISIN,Descripción,Tipo,Variación,,Saldo,,ID Orden
+16-03-2026,09:05,15-03-2026,EXAMPLE INDUSTRIES CORP,US0000000002,Dividendo,,USD,"6,00",USD,"6,00",
+16-03-2026,09:05,15-03-2026,EXAMPLE INDUSTRIES CORP,US0000000002,Retención del dividendo,,USD,"-0,90",USD,"5,10",
+10-03-2026,15:40,10-03-2026,EXAMPLE INDUSTRIES CORP,US0000000002,"Venta 4 Example Industries Corp@150 USD (US0000000002)",,USD,"600,00",USD,"600,00",aaaa
+02-01-2026,08:00,31-12-2025,,,Comisión de conectividad con el mercado 2026,,EUR,"-2,50",EUR,"97,50",
+02-01-2026,07:00,01-01-2026,,,Ingreso,,EUR,"100,00",EUR,"100,00",

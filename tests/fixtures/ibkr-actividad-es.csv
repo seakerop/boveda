@@ -1,0 +1,11 @@
+Statement,Header,Nombre del campo,Valor del campo
+Statement,Data,Title,Extracto de actividad
+Información de instrumento financiero,Header,Categoría de activo,Símbolo,Descripción,Conid,Id. de seguridad,Subyacente,Merc. de cotización,Multiplicador,Tipo,Código
+Información de instrumento financiero,Data,Acciones,EXMP,EXAMPLE INDUSTRIES CORP,1,US0000000002,EXMP,NASDAQ,1,COMMON,
+Operaciones,Header,DataDiscriminator,Categoría de activo,Divisa,Cuenta,Símbolo,Fecha/Hora,Cantidad,Precio trans.,Precio de cier.,Productos,Tarifa/com.,Básico,PyG realizadas,MTM P/G,Código
+Operaciones,Data,Order,Acciones,USD,U0000000,EXMP,"2026-01-15, 10:30:00","1,200",10.50,10.50,-12600,-1.00,12601,0,0,O
+Dividendos,Header,Divisa,Fecha,Descripción,Cantidad
+Dividendos,Data,USD,2026-02-15,EXMP(US0000000002) Dividendo en efectivo USD 0.10 per Share,120
+Dividendos,Data,Total,,,120
+Retención de impuestos,Header,Divisa,Fecha,Descripción,Cantidad,Código
+Retención de impuestos,Data,USD,2026-02-15,EXMP(US0000000002) Dividendo en efectivo USD 0.10 per Share - US Impuesto,-18,
