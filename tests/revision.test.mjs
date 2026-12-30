@@ -93,3 +93,11 @@ test('una venta en corto no se confunde con historial incompleto', () => {
   assert.equal(I.looksShort([], [it('a', 'sell', '2025-01-10'), it('b', 'buy', '2025-02-10')], 'x'), true);
   assert.equal(I.looksShort([], [it('b', 'buy', '2025-01-01'), it('a', 'sell', '2025-01-10')], 'x'), false);
 });
+
+test('una celda gigante no congela la importación', () => {
+  const t0 = Date.now();
+  const cell = 'retencion '.repeat(60000);
+  const csv = `Fecha,Hora,Fecha valor,Producto,ISIN,Descripción,Tipo,Variación,,Saldo,,ID Orden\n10-01-2025,08:00,10-01-2025,X,US0378331005,${cell},,USD,"1,00",USD,"0,00",\n`;
+  I.analyze(I.decodeCsv(new TextEncoder().encode(csv)));
+  assert.ok(Date.now() - t0 < 1500, `${Date.now() - t0} ms`);
+});

@@ -378,7 +378,8 @@ function Security() {
       <Fold icon="wallet" title="Cartera señuelo" sub="Otra bóveda, por si te obligan a abrir la app">
         <p>
           Se abre con su propia contraseña y es independiente. Rellénala con datos modestos. Si activas la copia automática,
-          usa una carpeta distinta para cada bóveda.
+          usa una carpeta distinta para cada bóveda. No es invisible: alguien con conocimientos técnicos puede ver en el
+          navegador que hay más de una.
         </p>
         <PwForm label="Crear señuelo" onSubmit={createDecoy} okMsg="✓ Creada. Bloquea la app y entra con su contraseña para rellenarla." />
       </Fold>

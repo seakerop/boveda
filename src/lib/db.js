@@ -155,6 +155,7 @@ export function vaultSession({ id, key, record, data, io, crypt, on }) {
     epoch: 0, // cuántas veces se ha adoptado lo guardado por otra pestaña
     pending: 0,
     dirty: false, // hay un cambio que no se pudo guardar
+    failed: [], // esos cambios, para repetirlos si otra pestaña guarda entretanto
     closed: null,
   };
   let chain = Promise.resolve();
@@ -166,6 +167,18 @@ export function vaultSession({ id, key, record, data, io, crypt, on }) {
     }
     throw new SessionClosed(why);
   };
+
+  // Lo escrito más los cambios nuestros que aún no han podido escribirse.
+  function withFailed() {
+    return s.failed.reduce((d, fn) => {
+      try {
+        return fn(structuredClone(d)) || d;
+      } catch (e) {
+        console.error('Un cambio pendiente ya no encaja con lo guardado en otra pestaña:', e);
+        return d;
+      }
+    }, s.saved);
+  }
 
   async function adopt(current) {
     if (!current) close('borrada');
@@ -190,7 +203,7 @@ export function vaultSession({ id, key, record, data, io, crypt, on }) {
         // a lo que de verdad está escrito (lo suyo más lo nuestro).
         if (!s.pending && !s.closed && s.lineage !== s.epoch) {
           s.lineage = s.epoch;
-          s.head = s.saved;
+          s.head = withFailed();
           on.merged(s.head, s.bio);
         }
       });
@@ -199,7 +212,10 @@ export function vaultSession({ id, key, record, data, io, crypt, on }) {
   }
 
   async function save(next, fn, lineage) {
-    const replay = () => fn(structuredClone(s.saved)) || s.saved;
+    const replay = () => {
+      const base = withFailed();
+      return (fn && fn(structuredClone(base))) || base;
+    };
     if (lineage !== s.epoch) next = replay();
     let shrunk = false;
     for (;;) {
@@ -218,6 +234,7 @@ export function vaultSession({ id, key, record, data, io, crypt, on }) {
         s.iv = enc.iv;
         s.saved = next;
         s.dirty = false;
+        s.failed = [];
         return;
       }
       await adopt(res.current);
@@ -226,18 +243,24 @@ export function vaultSession({ id, key, record, data, io, crypt, on }) {
   }
 
   // Aplica el cambio ya y lo guarda en orden. fn recibe una copia y devuelve la
-  // bóveda nueva; si otra pestaña guardó entretanto, se repite sobre lo suyo.
+  // bóveda nueva; si otra pestaña guardó entretanto, se repite sobre lo suyo. Sin fn
+  // solo se vuelve a intentar lo que no se pudo guardar.
   s.commit = (fn) => {
-    const next = fn(structuredClone(s.head)) || s.head;
+    const next = (fn && fn(structuredClone(s.head))) || s.head;
     const lineage = s.lineage;
     s.head = next;
-    const saved = enqueue(() => save(next, fn, lineage));
-    saved.catch((e) => {
-      if (!(e instanceof SessionClosed)) s.dirty = true;
+    return enqueue(async () => {
+      try {
+        await save(next, fn, lineage);
+      } catch (e) {
+        if (!(e instanceof SessionClosed)) {
+          s.dirty = true;
+          if (fn) s.failed.push(fn);
+        }
+        throw e;
+      }
     });
-    return saved;
   };
-  s.retry = () => s.commit((d) => d);
   s.enqueue = enqueue;
   s.idle = () => chain;
 
@@ -253,16 +276,16 @@ export function vaultSession({ id, key, record, data, io, crypt, on }) {
   // todo o no cambia nada. La huella envolvía la clave vieja: se quita.
   s.rekey = (newKey, salt, iter, market) =>
     enqueue(async () => {
-      let next = s.lineage === s.epoch ? s.head : s.saved;
+      let next = s.lineage === s.epoch ? s.head : withFailed();
       for (;;) {
         const enc = await crypt.enc(newKey, next);
         const res = await io.patch(id, s.iv, { ...enc, salt, iter, bio: null }, { id, ...(await crypt.enc(newKey, market)) });
         if (res.ok) {
-          Object.assign(s, { key: newKey, salt, iv: enc.iv, saved: next, dirty: false });
+          Object.assign(s, { key: newKey, salt, iv: enc.iv, saved: next, dirty: false, failed: [] });
           return;
         }
         await adopt(res.current);
-        next = s.saved;
+        next = withFailed();
       }
     });
   return s;
@@ -271,8 +294,8 @@ export function vaultSession({ id, key, record, data, io, crypt, on }) {
 // ============================================================
 // Carpeta de copias automáticas (File System Access API). El acceso a la carpeta
 // no se puede cifrar, así que va en una base aparte, con un id al azar que solo
-// conoce la bóveda que la eligió (en sus ajustes cifrados): desde otra bóveda no
-// se ve que exista ninguna carpeta.
+// conoce la bóveda que la eligió (en sus ajustes cifrados): la app no la enseña desde
+// otra bóveda, aunque con herramientas de desarrollo se ve que hay una carpeta.
 // ============================================================
 const FOLDERS = 'carpetas';
 
@@ -364,6 +387,7 @@ export async function writeCopy(dir, files, payload, day, time) {
 
   let list = [...files.filter((f) => f.n !== name), { n: name, d: day, iv: payload.iv }];
   for (const f of copiesToDrop(list)) {
+    if (f.n === name) continue; // la recién hecha nunca, aunque el reloj vaya atrasado
     try {
       if ((await copyIv(dir, f.n)) === f.iv) await dir.removeEntry(f.n);
       list = list.filter((x) => x !== f);
