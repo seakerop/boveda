@@ -156,7 +156,7 @@ function EmptyVault({ onAdd, onOpenImport }) {
 
 // Tarjeta de la gráfica: qué vale, cuánto se ha ganado y cuánto se ha aportado en el
 // periodo. Al recorrerla con el dedo, esas mismas cifras pasan a las de ese día.
-function ChartCard({ series, privacy, tab, setTab, range, setRange, prefs, setPref, waiting, gaps, onRetry }) {
+function ChartCard({ series, privacy, tab, setTab, range, setRange, prefs, setPref, waiting, gaps, foreignCash, onRetry }) {
   const [day, setDay] = useState(null);
   const cut = rangeCutoff(range);
   const isCash = tab === 'cash';
@@ -204,7 +204,6 @@ function ChartCard({ series, privacy, tab, setTab, range, setRange, prefs, setPr
     items.push({ k: 'a', label: isCash ? `Entradas menos salidas` : 'Aportado', main: moneySigned(row.added, privacy) });
   }
   if (percent && isCash) items.push({ k: 'c', label: when || name, main: 'Sin rentabilidad' });
-  const foreignCash = data.assets.some((a) => a.type === 'cash' && (a.currency || 'EUR') !== 'EUR');
   const spoken = items.map((x) => `${x.label}: ${x.main === '•••••' ? 'oculto' : x.main}${x.sub ? `, ${x.sub}` : ''}`).join('. ');
 
   return (
@@ -504,6 +503,7 @@ export default function Dashboard({ memo, onOpenAsset, onOpenDebt, onOpenSetting
       setPref={setPref}
       waiting={waiting}
       gaps={gaps}
+      foreignCash={data.assets.some((a) => a.type === 'cash' && (a.currency || 'EUR') !== 'EUR')}
       onRetry={doRefresh}
     />
   );
