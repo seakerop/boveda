@@ -38,7 +38,10 @@ export async function yahooProxy(params) {
   } else {
     throw new BadRequest('operación no soportada');
   }
-  const r = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/json' } });
+  const r = await fetch(url, {
+    headers: { 'User-Agent': UA, Accept: 'application/json' },
+    signal: AbortSignal.timeout(8000), // menos que el límite de la función
+  });
   if (!r.ok) throw new Error(`yahoo ${r.status}`);
   return r.json();
 }

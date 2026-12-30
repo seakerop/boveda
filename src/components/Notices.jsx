@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useBoveda } from '../lib/store.jsx';
-import { addDays, daysBetween, fmtAgo, fmtDate, todayStr } from '../lib/dates.js';
+import { addDays, AEAT_720, AEAT_721, daysBetween, fmtAgo, fmtDate, foreignReport, todayStr } from '../lib/dates.js';
 import { fmtQty, fmtRate, money, moneySigned } from '../lib/format.js';
 import { paymentBeforeReview } from '../lib/loan.js';
 import { pendingSplits } from '../lib/ledger.js';
@@ -10,9 +10,44 @@ const BACKUP_EVERY_DAYS = 30;
 const VALUATION_EVERY_DAYS = 180;
 const REVIEW_WARN_DAYS = 45;
 
+const BLOCK_NAMES = {
+  accounts: 'cuentas',
+  securities: 'acciones o fondos',
+  realestate: 'inmuebles',
+};
+const joinO = (l) => (l.length > 1 ? `${l.slice(0, -1).join(', ')} o ${l[l.length - 1]}` : l[0]);
+
+// Recordatorio de los modelos 720 y 721. En condicional: la app no sabe dónde está
+// guardado cada activo ni sustituye a mirar las reglas.
+function foreignNotice(data, series, today) {
+  const row = series?.find((r) => r.date === `${Number(today.slice(0, 4)) - 1}-12-31`);
+  const f = foreignReport(today, data.settings.abroad, row);
+  if (!f) return null;
+  const what = [
+    f.m720.length && `más de 50.000 € en ${joinO(f.m720.map((k) => BLOCK_NAMES[k]))} fuera de España (modelo 720)`,
+    f.m721 && 'más de 50.000 € en criptomonedas en una plataforma extranjera (modelo 721)',
+  ].filter(Boolean);
+  return {
+    key: `extranjero:${f.year}`,
+    kind: 'info',
+    icon: 'report',
+    title: `¿Tenías algo fuera de España a final de ${f.year}?`,
+    text:
+      `Si el 31 de diciembre tenías ${joinO(what)}, puede que haya que informar a Hacienda, con plazo hasta el 31 de marzo. ` +
+      'Solo es informar, no se paga. Si ya lo presentaste otro año, solo se repite en algunos casos.',
+    links: [
+      f.m720.length && { label: 'Reglas del 720', href: AEAT_720 },
+      f.m721 && { label: 'Reglas del 721', href: AEAT_721 },
+    ].filter(Boolean),
+    answer: !f.asked,
+    snoozeDays: 14,
+    dismissUntil: `${f.year + 1}-04-01`,
+  };
+}
+
 // Avisos con fecha: cada uno se puede posponer ("Más tarde") y vuelve solo.
 export function useNotices(positions, debtStates) {
-  const { data } = useBoveda();
+  const { data, series, copyState } = useBoveda();
   return useMemo(() => {
     if (!data) return [];
     const today = todayStr();
@@ -21,8 +56,24 @@ export function useNotices(positions, debtStates) {
     const live = (key) => !snoozed[key] || snoozed[key] <= today;
 
     const hasData = data.assets.length > 0 || data.debts.length > 0;
-    const last = data.settings.lastBackupAt;
-    if (hasData && live('backup') && (!last || daysBetween(last, today) >= BACKUP_EVERY_DAYS)) {
+    const copy = data.settings.autoCopy;
+    const last = [data.settings.lastBackupAt, copy?.at].filter(Boolean).sort().pop();
+    // La copia automática lleva unos días sin poder guardarse y hay cambios.
+    if (copy?.pending && ['paused', 'lost', 'error'].includes(copyState) && live('carpeta') && daysBetween(copy.at || '2000-01-01', today) >= 3) {
+      out.push({
+        key: 'carpeta',
+        kind: 'warn',
+        icon: 'folder',
+        title: 'La copia automática está en pausa',
+        text:
+          copyState === 'paused'
+            ? 'El navegador pide permiso otra vez para guardar en tu carpeta. Si eliges "Permitir en cada visita", no volverá a preguntar.'
+            : 'No se encuentra la carpeta o no se puede escribir en ella. Puedes elegir otra en Ajustes.',
+        action: 'copy',
+        actionLabel: copyState === 'paused' ? 'Reanudar' : 'Volver a probar',
+        snoozeDays: 7,
+      });
+    } else if (hasData && live('backup') && (!last || daysBetween(last, today) >= BACKUP_EVERY_DAYS)) {
       out.push({
         key: 'backup',
         kind: 'warn',
@@ -100,21 +151,39 @@ export function useNotices(positions, debtStates) {
         snoozeDays: 30,
       });
     }
+
+    const foreign = foreignNotice(data, series, today);
+    if (foreign && live(foreign.key)) out.push(foreign);
     return out;
-  }, [data, positions, debtStates]);
+  }, [data, series, copyState, positions, debtStates]);
 }
 
 const VISIBLE = 2;
 
 export default function Notices({ notices, onAction }) {
-  const { mutate, privacy } = useBoveda();
+  const { mutate, privacy, copyNow, notify } = useBoveda();
   const [all, setAll] = useState(false);
   if (!notices.length) return null;
   const shown = all ? notices : notices.slice(0, VISIBLE);
   const hidden = notices.length - shown.length;
 
-  function snooze(n) {
-    const until = n.snoozeUntil ? addDays(n.snoozeUntil, 1) : addDays(todayStr(), n.snoozeDays || 7);
+  // Lo que se resuelve aquí mismo; el resto lo lleva el panel.
+  async function act(n) {
+    if (n.action !== 'copy') return onAction(n.action);
+    const r = await copyNow({ ask: true });
+    if (r.ok) notify('Copia guardada en tu carpeta', { kind: 'ok' });
+  }
+
+  function notMyCase() {
+    mutate((d) => {
+      d.settings.abroad = { accounts: false, securities: false, realestate: false, crypto: false };
+      return d;
+    });
+    notify('No volverá a salir. Puedes cambiarlo en Ajustes.', { kind: 'ok' });
+  }
+
+  function snooze(n, to) {
+    const until = to || (n.snoozeUntil ? addDays(n.snoozeUntil, 1) : addDays(todayStr(), n.snoozeDays || 7));
     mutate((d) => {
       d.settings.snoozed = { ...(d.settings.snoozed || {}), [n.key]: until };
       // limpieza: fuera aplazamientos ya vencidos
@@ -136,12 +205,29 @@ export default function Notices({ notices, onAction }) {
               {n.privateText && privacy !== 'normal' ? 'Toca "Ver simulador" para ver los detalles.' : n.text}
             </div>
             <div className="notice-actions">
-              <button className="btn-text" onClick={() => onAction(n.action)}>
-                {n.actionLabel}
-              </button>
+              {n.action && (
+                <button className="btn-text" onClick={() => act(n)}>
+                  {n.actionLabel}
+                </button>
+              )}
+              {n.links?.map((l) => (
+                <a key={l.href} className="btn-text" href={l.href} target="_blank" rel="noopener noreferrer">
+                  {l.label}
+                </a>
+              ))}
+              {n.answer && (
+                <button className="btn-text" onClick={notMyCase}>
+                  No es mi caso
+                </button>
+              )}
               <button className="btn-text muted-btn" onClick={() => snooze(n)}>
                 Más tarde
               </button>
+              {n.dismissUntil && (
+                <button className="btn-text muted-btn" onClick={() => snooze(n, n.dismissUntil)}>
+                  Descartar
+                </button>
+              )}
             </div>
           </div>
         </div>

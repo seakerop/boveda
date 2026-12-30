@@ -52,3 +52,39 @@ export async function decryptJson(key, ivB64, dataB64) {
   const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(ivB64) }, key, unb64(dataB64));
   return JSON.parse(dec.decode(pt));
 }
+
+// ---------- archivo de copia ----------
+// El mismo registro cifrado que hay en el dispositivo, tal cual: exportar o copiar
+// a una carpeta no necesita la clave ni pasa por datos legibles.
+
+export function backupPayload(rec, at = new Date()) {
+  return {
+    format: 'boveda-backup',
+    version: 1,
+    exportedAt: at.toISOString(),
+    salt: rec.salt,
+    iter: rec.iter,
+    iv: rec.iv,
+    data: rec.data,
+  };
+}
+
+const isB64 = (s) => typeof s === 'string' && s.length > 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(s);
+
+// Lee y valida el texto de una copia. La fecha va sin cifrar: orienta, no prueba nada.
+export function parseBackup(text) {
+  const bad = () => new Error('El archivo no es un backup de Bóveda válido.');
+  let j;
+  try {
+    j = JSON.parse(text);
+  } catch {
+    throw bad();
+  }
+  if (j?.format !== 'boveda-backup' || !isB64(j.salt) || !isB64(j.iv) || !isB64(j.data)) throw bad();
+  if (j.version > 1) throw new Error('Este backup es de una versión más nueva de la app. Actualízala y vuelve a probar.');
+  const iter = j.iter || PBKDF2_ITER;
+  // Un archivo manipulado con iteraciones desorbitadas colgaría el desbloqueo.
+  if (!Number.isInteger(iter) || iter < 100000 || iter > 5000000) throw bad();
+  const at = new Date(j.exportedAt);
+  return { salt: j.salt, iter, iv: j.iv, data: j.data, exportedAt: Number.isNaN(at.getTime()) ? null : at };
+}
